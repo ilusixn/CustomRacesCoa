@@ -348,6 +348,11 @@ static ClickToMoveActionInfo s_clickToMoveActions[12] = {
 // STATIC: 0x00ADAA20
 static const uint32_t s_effectAttachmentIds[16] = { 20, 34, 19, 21, 22, 17, 23, 24, 25, 15, 16, 37, 38, 22, 47, 48 };
 
+// Custom visuals use -1 (no attachment); x86 read the dword before the table, x64 faulted far past it.
+static uint32_t EffectAttachmentId(uint32_t id) {
+    return id < 16 ? s_effectAttachmentIds[id] : 0xFFFFFFFFu;
+}
+
 // STATIC: 0x00CA1190
 static int32_t s_lastNPCSoundCount;
 
@@ -1696,9 +1701,8 @@ void CGUnit_C::PreAnimate(CGWorldFrame* frame) {
             wanted = 0;
         }
 
-        // WoWFix335 npc-turn-attack-anim: original calls UpdateBaseAnimation(0, -1) when CanPlayTurnAnim() is nonzero
-        // CoA: AscAttachLate.cpp (Extensions.dll patch 0x73E3C9) -- the DLL skips the same call (je became jmp); nothing to change.
-        // CoA: AscAttachLate.cpp (Extensions.dll patch 0x73E3C9) -- the DLL skips the same call (je became jmp); nothing to change.
+        // WoWFix335 npc-turn-attack-anim and CoA AscAttachLate (Extensions.dll 0x73E3C9, je -> jmp) both skip the original's
+        // UpdateBaseAnimation(0, -1) when CanPlayTurnAnim() is nonzero; nothing to change.
         if (sequence != wanted) {
             this->CanPlayTurnAnim();
         }
@@ -4201,10 +4205,8 @@ void CGUnit_C::FinishKyrianTakeoff() {
     if (this->m_awaitingEndAnimId == KyrianFlightAnimation::TakeoffFinish) this->m_awaitingEndAnimId = -1;
     if (this->m_pendingAnimId == KyrianFlightAnimation::TakeoffFinish) this->m_pendingAnimId = -1;
 
-    // CMSG_MOVE_SET_FLY sets the jump-start latch while our authored takeoff
-    // suppresses the ordinary jump clip. Its behavior-37 end callback cannot
-    // clear the latch, so release it here before selecting idle or locomotion.
-    // Otherwise ChooseMovementAnim keeps rejecting forward/backward flight.
+    // CMSG_MOVE_SET_FLY's jump-start latch is never cleared by the authored takeoff's end callback, and
+    // ChooseMovementAnim would keep rejecting forward/backward flight; release it before idle or locomotion.
     this->m_animationState &= ~0x800000u;
 
     // Match the normal liftoff callback cleanup when completion is observed first.
@@ -4369,9 +4371,8 @@ uint32_t CGUnit_C::ResolveAnimForModel(uint32_t animId, CM2Model* model) {
     constexpr uint32_t kyrianBackwardFlight = ANIM_FLY_CUSTOM_SPELL_09;
     if (nativeKyrian && this->HasAuraBySpellId(KyrianFlightAnimation::Wings) &&
         (this->m_movementData.m_flags & MOVEMENTFLAG_FLYING) && IsWeaponSpecialAnim(animId)) {
-        // The female's authored winged ability is the user-selected clip.
-        // Only weapon specials enter here; auto-attacks and casts keep their
-        // normal flying families, and grounded abilities are unaffected.
+        // The female's authored winged ability is the chosen clip; only weapon specials enter here (auto-attacks,
+        // casts and grounded abilities keep their families).
         if (hoverModel->HasSequence(ANIM_FLY_CUSTOM_SPELL_02)) return ANIM_FLY_CUSTOM_SPELL_02;
         const uint32_t aerialSpecial = animId <= ANIM_SPELL_KNEEL_END ? animId + ANIM_FLY_STAND : animId;
         if (hoverModel->HasSequence(aerialSpecial)) return aerialSpecial;
@@ -4416,9 +4417,8 @@ uint32_t CGUnit_C::ResolveAnimForModel(uint32_t animId, CM2Model* model) {
         if (animId == ANIM_ATTACK_2H && hoverModel->HasSequence(ANIM_FLY_ATTACK_2HL))
             return ANIM_FLY_ATTACK_2HL;
     }
-    // WotLK requests swimming loops for airborne movement. Retail mounts keep
-    // separate aerial and swimming sequences. Resolve at the unit boundary so
-    // every loop-end refresh uses the flight family, without renaming AFID ids.
+    // WotLK asks swimming loops for airborne movement, retail mounts keep aerial ones apart; resolving here makes
+    // every loop-end refresh use the flight family without renaming AFID ids.
     CM2Model* flightModel = model ? model : this->GetObjectModel();
     uint32_t directionalAnim = animId;
     if (flightModel && flightModel == this->m_mountModel &&
@@ -4946,9 +4946,8 @@ void CGUnit_C::PlayBaseAnimation(uint32_t animId, int32_t flags) {
 
     if (0.0f != info.m_moveSpeed && IsLocomotionAnimId(anim) && (this->m_movementData.m_flags & 0xC0000F)) {
         speed = this->m_movementData.GetBaseSpeed(0) / fabsf(info.m_moveSpeed);
-        // Native donor bodies are display-scaled. GetSequenceInfo's scaled
-        // displacement would accelerate their run to 1.68x at normal speed.
-        // Use player world speed for cadence without compensating body scale.
+        // Donor bodies are display-scaled, and GetSequenceInfo's scaled displacement ran them at 1.68x; the cadence
+        // follows the player's world speed without compensating body scale.
         const auto race = this->m_unit->m_unitFieldBytes0[0];
         if ((this->m_obj->m_type & TYPE_PLAYER) && (race == 107 || race == 101) &&
             this->m_unit->m_unitFieldDisplayid == this->m_unit->m_unitFieldNativedisplayid &&
@@ -9305,9 +9304,8 @@ void CGUnit_C::UpdateAuraEffectMask() {
         }
 
         for (int32_t effect = 0; effect < 3; effect++) {
-            // CoA: AscRuntime.cpp:Replace727E70 (orig hook 0x727E70) -- only aura types below 0x140 fit the 40-byte set;
-            // Ascension's higher types would write into the following fields. (The DLL's side map of types below
-            // 0x16E is read by nothing and is not kept.)
+            // CoA AscRuntime Replace727E70 (0x727E70): only aura types below 0x140 fit the 40-byte set, higher ones would
+            // write into the next fields (the DLL's unread side map below 0x16E is not kept).
             if ((aura->m_flags & (1 << effect)) && static_cast<uint32_t>(spell.m_effectAura[effect]) < 0x140) {
                 this->m_auraEffectMask[spell.m_effectAura[effect] / 8] |= 1 << (spell.m_effectAura[effect] % 8);
             }
@@ -9587,7 +9585,7 @@ int32_t CGUnit_C::HasAttachmentForEffect(uint32_t id, int32_t raw) const {
         return model->HasAttachment(s_effectAttachmentIds[4]);
     }
 
-    return model->HasAttachment(s_effectAttachmentIds[id]);
+    return model->HasAttachment(EffectAttachmentId(id));
 }
 
 // VERIFY: 88f55858 manual
@@ -9598,7 +9596,7 @@ C3Vector CGUnit_C::GetAttachmentPositionForEffect(uint32_t id, const C3Vector& o
     }
 
     if (id != 13) {
-        return this->GetAttachmentPosition(s_effectAttachmentIds[id], &offset);
+        return this->GetAttachmentPosition(EffectAttachmentId(id), &offset);
     }
 
     for (CM2Model* model = this->m_worldModel->m_attachList; model; model = model->m_attachNext) {
@@ -17766,11 +17764,8 @@ void CGUnit_C::OnChannelSpellChanged(int32_t oldSpell) {
         this->m_fishingLineEffect = nullptr;
     }
 
-    // WoWFix335 missing-pre-cast-animation: original ends with UpdateBaseAnimation(0, -1)
-    // CoA: AscAttachLate.cpp (Extensions.dll patch 0x73ECD6) -- the DLL NOPs the same call and the local's destructor call after it;
-    // nothing to change (the destructor is implicit here).
-    // CoA: AscAttachLate.cpp (Extensions.dll patch 0x73ECD6) -- the DLL NOPs the same call and the local's destructor call after it;
-    // nothing to change (the destructor is implicit here).
+    // WoWFix335 missing-pre-cast-animation and CoA AscAttachLate (Extensions.dll 0x73ECD6) both drop the original's
+    // closing UpdateBaseAnimation(0, -1) and its local's destructor; nothing to do, the destructor is implicit.
 }
 
 // VERIFY: 47ba34f4 auto
@@ -19961,7 +19956,7 @@ void CGUnit_C::CreateMissile(const WOWGUID* target, PendingSpellCastData* data, 
         }
     }
 
-    int32_t attachment = (visual->m_flags & 0x200) ? visual->m_missileDestinationAttachment : s_effectAttachmentIds[visual->m_missileDestinationAttachment];
+    int32_t attachment = (visual->m_flags & 0x200) ? visual->m_missileDestinationAttachment : EffectAttachmentId(visual->m_missileDestinationAttachment);
     C3Vector offset(visual->m_missileImpactOffset[0], -visual->m_missileImpactOffset[1], visual->m_missileImpactOffset[2]);
     bool hasOffset = 0.0f != offset.x || 0.0f != offset.y || offset.z != 0.0f;
 
@@ -20419,7 +20414,7 @@ void CGUnit_C::CreateMissile(const TSStackArray<SpellCastTargetPoint>* points, P
         }
     }
 
-    int32_t attachment = (visual->m_flags & 0x200) ? visual->m_missileDestinationAttachment : s_effectAttachmentIds[visual->m_missileDestinationAttachment];
+    int32_t attachment = (visual->m_flags & 0x200) ? visual->m_missileDestinationAttachment : EffectAttachmentId(visual->m_missileDestinationAttachment);
     missile->m_impactPos = points->m_data[0].m_position;
     missile->m_transportGuid = points->m_data[0].m_transport;
     missile->m_flags |= 1;
@@ -20914,7 +20909,6 @@ int32_t CGUnit_C::UpdateObjectNameStringForUnit(CGUnit_C* unit, int32_t flags, c
     return lines;
 }
 
-// STATIC
 // VERIFY: f5c49047 auto
 // OFFSET: 0x005EEB70
 static void ObjectNameCacheCallback(int32_t id, const WOWGUID& guid, void* param, bool success) {
@@ -22664,9 +22658,8 @@ void CreatureQueryCallback(int32_t id, const WOWGUID& guid, void* param, bool su
 // VERIFY: 8ffb4576 manual
 // OFFSET: 0x00720BF0
 int32_t CGUnit_C::OverrideMissileFirePos(C3Vector* position, const SpellRec* spell) {
-    // CoA: AscInitHooks.cpp:Detour720BF0 (orig hook 0x720BF0) -- before the body: a spell with a class set whose visual
-    // has a missile, an impact kit and follow-ground flags drops the 0x100 bit of ComputeMissileTrajectory's three
-    // intersections (the DLL writes the immediates 0x6FD335 / 0x6FD4C7 / 0x6FD59E) until the next targeting update.
+    // CoA AscInitHooks Detour720BF0: a class-set spell whose visual has missile, impact kit and follow-ground flags drops
+    // 0x100 from ComputeMissileTrajectory's three intersections (0x6FD335/0x6FD4C7/0x6FD59E) until the next targeting.
     if (spell) {
         const int32_t visualId = spell->m_spellVisualID[0];
         const SpellVisualRec* row = nullptr;
@@ -23534,9 +23527,8 @@ bool CGUnit_C::GetInteractDistanceOfAction(int32_t action, const WOWGUID& guid, 
 // VERIFY: 1484b729 manual
 // OFFSET: 0x00727400
 __declspec(noinline) bool CGPlayer_C::ClickToMove(int32_t type, const WOWGUID* guid, const C3Vector* position, float facing) {
-    // CoA: AscUnitSelect.cpp:FUN_102da340 (orig hook 0x727400) -- a call from past the exe image reports a bot first
-    // (CMSG 0x51F); after the original the tracking turn rate is AutoInteractTurnSpeed and the time is kept.
-    // noinline: _ReturnAddress() must be this function's own return address, not an inlining caller's.
+    // CoA AscUnitSelect (0x727400): a call from past the exe reports a bot first (CMSG 0x51F), then the turn rate is
+    // AutoInteractTurnSpeed; noinline keeps _ReturnAddress() this function's own.
     CoA::UnitSelectClient::BeforeClickToMove(_ReturnAddress());
     auto afterClick = CoA::ClientHooks::OnScopeExit([]() { CoA::UnitSelect::AfterClickToMove(); });
 
@@ -24324,9 +24316,8 @@ void CGUnit_C::OnSpecialMountAnim() {
 // VERIFY: d5c90727 manual
 // OFFSET: 0x00720F80
 const SpellVisualRec* CGUnit_C::GetAppropriateSpellVisual(const SpellRec* spell, SpellVisualRec& visual, int32_t visualId, int32_t lowViolenceVisualId) const {
-    // CoA: AscSpellVisuals.cpp:0x10322B50 (orig hook 0x720F80) -- from OnSpellGo (0x80ED4E) another player's harmful spell
-    // has no visual while hideOtherPlayerHarmfulSpellVisuals is on; after every return the record takes the server's /
-    // the appearance's visual (zeroed when hidden). The result is the original's.
+    // CoA AscSpellVisuals (0x720F80): from OnSpellGo another player's harmful spell has no visual under
+    // hideOtherPlayerHarmfulSpellVisuals; the record then takes the server's/appearance's visual (zero when hidden).
     if (CoA::SpellVisualsClient::SkipAppropriateVisual(this, spell)) {
         return nullptr;
     }
@@ -24582,7 +24573,7 @@ void CGUnit_C::AttachPrecastMissileModel(const SpellVisualRec* visual, uint8_t c
         return;
     }
 
-    uint32_t attachId = raw ? visual->m_missileAttachment : s_effectAttachmentIds[visual->m_missileAttachment];
+    uint32_t attachId = raw ? visual->m_missileAttachment : EffectAttachmentId(visual->m_missileAttachment);
     this->m_precastMissileModel = World::s_m2Scene->CreateModel(effectName->m_fileName, 64);
     C44Matrix world = this->GetObjectModel()->m_worldTransform;
     C3Vector position;
