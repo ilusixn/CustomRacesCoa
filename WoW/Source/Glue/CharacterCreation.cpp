@@ -39,9 +39,7 @@ int32_t CCharacterCreation::m_selectedClassID = 1;
 // STATIC: 0x00AC4224
 int32_t CCharacterCreation::m_existingCharacterIndex = -1;
 
-// STATIC: 0x00B6B0D0
-// CoA: AscAttachPatches.cpp:RaceTables (FUN_10a5e020, orig hook 0x4E157D) -- the eight sites read a 64-entry
-// table (32 races).
+// CoA: AscAttachPatches.cpp:RaceTables (FUN_10a5e020, hook 0x4E157D); eight sites read a 64-entry table (32 races).
 CharacterPreferences* CCharacterCreation::m_charPreferences[CCharacterCreation::MAX_RACES][2];
 
 // STATIC: 0x00B6B180
@@ -473,15 +471,15 @@ int32_t CCharacterCreation::GetExistingClassIndex() {
 // VERIFY: 6c4329fd manual
 // OFFSET: 0x004E0F50
 int32_t CCharacterCreation::GetRandomClassID() {
-    // CoA: Ascension.exe patch 0x4E0F55 -- room for 30 classes (0x78 bytes) instead of 10
-    int32_t classes[30];
+    // CoA had room for 30 classes a race; the classic classes with the Death Knight and the Hero need 32.
+    int32_t classes[64] = {};
     int32_t count = 0;
     uint8_t expansion = ClientServices::Connection()->m_accountExpansion;
 
-    for (uint32_t i = 0; i < CCharacterCreation::m_classes.Count(); i++) {
+    for (uint32_t i = 0; i < CCharacterCreation::m_classes.Count() && count < 64; i++) {
         ChrClassesRec* rec = CCharacterCreation::m_classes.m_data[i];
 
-        if (expansion >= rec->m_requiredExpansion) {
+        if (rec && expansion >= rec->m_requiredExpansion) {
             classes[count++] = rec->m_id;
         }
     }
