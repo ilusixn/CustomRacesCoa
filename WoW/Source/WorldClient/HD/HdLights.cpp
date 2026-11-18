@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <windows.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
@@ -12,13 +13,8 @@
 #include "Engine/Source/Tempest/C3Vector.h"
 #include "Engine/Source/Tempest/CAaSphere.h"
 
-// Pixel constants of one light (4 float4, what HdPointLight in the terrain pixel shader reads):
-//   0: xyz = position - camera (world, yards), w = 1 legacy falloff colour * N.L / (0.7 d + 0.03 d^2)
-//   1: rgb = colour A, w = attenuation start            (windowed falloff, lightbufferomni permutation 0:
-//   2: rgb = colour B, w = 1 / (attenuation end - start)  (1 - saturate((d - start) / (end - start)))^2 * N.L,
-//   3: x, y = colour blend t = saturate(d * x + y)         colour = lerp(B, A, smoothstep(t)); not used by M2 lights)
-//      z = radius where the light ends, w = 1 / fade width (our cut: Forever's legacy falloff never reaches 0, its
-//      light volume ends it; its size is not known yet)
+// One light = 4 float4 for HdPointLight: pos-camera + legacy flag, colour A + atten start, colour B + 1/(end-start),
+// colour blend x/y + end radius + 1/fade width (our cut: the legacy falloff never reaches 0).
 
 namespace {
     struct FrameLight {
@@ -41,16 +37,15 @@ namespace {
     CVar* s_info = nullptr;
 
     std::vector<FrameLight> s_frame;       // this frame's lights
-    // HD: the last animated state of each model light. A lamp's model is animated only while it is drawn, and
-    // SelectLights hides (unlinks) a light its model did not animate this frame: a lamp just off screen stopped
-    // lighting the ground in view, so the ground's colour changed with the camera angle. Kept until the model
-    // leaves the scene (HD::LightsForget).
+    // HD: last animated state of each model light, so a lamp just off screen keeps lighting the ground in view.
+    // Dropped once the light is gone from the grid, and when its model leaves the scene (HD::LightsForget).
     struct KnownLight {
         C3Vector pos;
         C3Vector color;
         uint32_t frame;    // the frame it was last seen in the grid
     };
     std::unordered_map<const CM2Light*, KnownLight> s_known;
+    std::unordered_set<const CM2Light*> s_present; // every light in the grid this frame, stale ones too
     const CM2Scene* s_knownScene = nullptr;
     const CM2Scene* s_frameScene = nullptr;
     uint32_t s_frameStamp = kNoFrame;
@@ -95,11 +90,11 @@ namespace {
         s_frame.push_back(frameLight);
     }
 
-    // The lights CM2Scene::SelectLights would give anything this frame: point lights in the light grid, visible,
-    // and animated this frame (or not owned by a model). Unlike SelectLights it never hides a stale light.
-    // HD: plus the lamps whose model was not animated this frame, at their last animated state (s_known).
+    // What CM2Scene::SelectLights would give this frame (visible point lights of the grid, animated now), plus
+    // HD: the lamps still in the grid whose model was not animated this frame, at their last state (s_known).
     void GatherFrame(const CM2Scene* scene, const C3Vector& camera) {
         s_frame.clear();
+        s_present.clear();
         s_otherFalloff = 0;
         if (scene != s_knownScene) {
             s_known.clear();
@@ -109,6 +104,7 @@ namespace {
         if (scene->m_lightGrid) {
             for (uint32_t cell = 0; cell < 64 * 64; cell++) {
                 for (const CM2Light* light = scene->m_lightGrid[cell]; light; light = light->m_lightNext) {
+                    s_present.insert(light);
                     if (light->m_scene && light->m_stamp != frame) continue; // stale: from s_known below
                     if (!light->m_visible || light->m_type != M2LIGHT_POINT) continue;
                     if (light->m_scene) {
@@ -124,8 +120,8 @@ namespace {
         }
         for (std::unordered_map<const CM2Light*, KnownLight>::iterator it = s_known.begin(); it != s_known.end();) {
             if (it->second.frame == frame) { ++it; continue; }
-            // animated this frame but not in the grid: its model hid it (switched off)
-            if (it->first->m_stamp == frame) { it = s_known.erase(it); continue; }
+            // Not in the grid: hidden by its model, or freed with it (reading it crashed on spell effects).
+            if (!s_present.count(it->first)) { it = s_known.erase(it); continue; }
             AddFrameLight(it->second.pos, it->second.color, camera);
             ++it;
         }
