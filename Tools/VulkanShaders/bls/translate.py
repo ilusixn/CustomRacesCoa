@@ -72,6 +72,7 @@ def main(argv):
     ap.add_argument('--extra-pixel', default=None, help='folder of raw ps_3_0 token streams (*.bin) to translate as extra pixel records, e.g. the native Retail glow permutations')
     ap.add_argument('--extra-vertex', default=None, help='folder of raw vs_3_0 token streams (*.bin) to translate as extra vertex records')
     ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
+    ap.add_argument('--merge-into', default=None, help='an installed VulkanShaders folder: translate only the records its manifest lacks and add them to it')
     args = ap.parse_args(argv)
 
     glslang = None if args.no_compile else (args.glslang or os.environ.get('GLSLANG') or shutil.which('glslang')
@@ -81,6 +82,13 @@ def main(argv):
         return 2
 
     only = set(args.names.split(',')) if args.names else None
+    known = set()
+    if args.merge_into:
+        mpath = os.path.join(args.merge_into, 'manifest.txt')
+        if os.path.isfile(mpath):
+            with open(mpath, encoding='utf-8') as f:
+                known = {l.split()[1] for l in f if l.startswith('record ') and len(l.split()) > 1}
+        args.out = None
     out = args.out
     scratch = None
     if out is None:
@@ -109,6 +117,8 @@ def main(argv):
         if r.sh is None:
             continue
         if only is not None and r.key not in only and r.name not in only:
+            continue
+        if r.md5 in known:
             continue
         selected.setdefault(r.md5, r)
 
@@ -164,13 +174,16 @@ def main(argv):
         if rec.kind == 'vertex' and em.flags:
             ctext, meta = companion_module(em, rec)
             comp_md5 = hashlib.md5(ctext.encode('utf-8')).hexdigest()
-            if comp_md5 not in companions:
+            if comp_md5 in known:
+                pass
+            elif comp_md5 not in companions:
                 if args.print:
                     print(ctext)
                 cstatus, clog = write_module('pixel', comp_md5, ctext)
                 companions[comp_md5] = [meta, [], cstatus, clog]
-            companions[comp_md5][1].extend(n + '@ff' for n in rec.names)
-            if companions[comp_md5][2] == 'failed':
+            if comp_md5 in companions:
+                companions[comp_md5][1].extend(n + '@ff' for n in rec.names)
+            if comp_md5 in companions and companions[comp_md5][2] == 'failed':
                 comp_md5 = None
         blocks.append(manifest_block(em, rec, '%s/%s.spv' % (rec.kind, md5), comp_md5))
         for n in rec.names:
@@ -233,10 +246,36 @@ def main(argv):
                   collections.Counter(c[2] for c in companions.values()).items()))))
     if write_tree:
         print('wrote %s' % out)
-    elif scratch:
+    elif args.merge_into and blocks:
+        merge(out, args.merge_into, blocks, index_lines)
+        print('merged %d modules into %s' % (len(blocks), args.merge_into))
+    if scratch:
         shutil.rmtree(scratch, ignore_errors=True)
     failed = any(st == 'failed' for _, st, _, _ in results) or any(c[2] == 'failed' for c in companions.values())
     return 1 if failed else 0
+
+
+def merge(src, dest, blocks, index_lines):
+    """Copies the new modules into an installed set and appends their blocks; the manifest last, so a
+    broken run leaves the old manifest."""
+    for b in blocks:
+        for line in b.split('\n'):
+            t = line.split()
+            if len(t) > 4 and t[0] == 'record':
+                os.makedirs(os.path.join(dest, t[2]), exist_ok=True)
+                shutil.copyfile(os.path.join(src, t[4]), os.path.join(dest, t[4]))
+    mpath = os.path.join(dest, 'manifest.txt')
+    old = ''
+    if os.path.isfile(mpath):
+        with open(mpath, encoding='utf-8') as f:
+            old = f.read()
+    if not old:
+        old = '\n'.join(MANIFEST_HEAD)
+    with open(mpath + '.new', 'w', encoding='utf-8', newline='\n') as f:
+        f.write(old.rstrip('\n') + '\n\n' + '\n\n'.join(blocks) + '\n')
+    os.replace(mpath + '.new', mpath)
+    with open(os.path.join(dest, 'index.txt'), 'a', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(sorted(index_lines)) + '\n')
 
 
 if __name__ == '__main__':
