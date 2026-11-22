@@ -46,6 +46,7 @@ unsigned RaceOf(unsigned race)
         case 119: return 89; // Mo'arg (Horde)
         case 120: return 90; // Nerubian (Horde)
         case 125: return 91; // Lost One (Horde)
+        case 94: return 92;  // Snagtooth (Alliance, CoA Custom 2.0.3): il's id, its fitting is 92-0.bin
         case 104: return 65; // Slime Giant (Horde; id 104 wraps to Troll)
         case 101: return 61; // Venthyr (Horde; id 101 so the 32-bit race masks wrap to Undead)
         case 107: return 60; // Kyrian (Alliance; id 107 so the 32-bit race masks wrap to Draenei)
@@ -973,6 +974,11 @@ namespace
         auto const& options = CreatureAppearance::PackOptions(race, gender);
         if (race == 84)
             return use(CreatureAppearance::FungarianOptions, CreatureAppearance::FungarianLabels);
+        if (race == 92)
+        {
+            std::array<CreatureAppearance::Option, 2> const controls{{options[0], options[1]}};
+            return use(controls, CreatureAppearance::SnagtoothLabels);
+        }
         if (CreatureAppearance::PackControlCount(race, gender) > 1)
         {
             std::array<CreatureAppearance::Option, 2> const controls{{options[0], options[1]}};
@@ -1382,6 +1388,7 @@ namespace
         static auto const moarg = ReadSelections(L"EsteriaMoarg.bin");
         static auto const nerubian = ReadSelections(L"EsteriaNerubian.bin");
         static auto const lostOne = ReadSelections(L"EsteriaLostOne.bin");
+        static auto const snagtooth = ReadSelections(L"EsteriaSnagtooth.bin");
         switch (race)
         {
             case 80: return dreadlord;
@@ -1396,6 +1403,7 @@ namespace
             case 89: return moarg;
             case 90: return nerubian;
             case 91: return lostOne;
+            case 92: return snagtooth;
             case 54: return naga;
             case 55: return tuskarr;
             case 56:
@@ -1460,6 +1468,7 @@ namespace
             case 89: return L"EsteriaMoargTextures.bin";
             case 90: return L"EsteriaNerubianTextures.bin";
             case 91: return L"EsteriaLostOneTextures.bin";
+            case 92: return L"EsteriaSnagtoothTextures.bin";
             case 66: return L"EsteriaTarasekTextures.bin";
             case 69:
             case 70: return L"EsteriaDrakonidTextures.bin";
@@ -1504,6 +1513,7 @@ namespace
             case 89: return "Moarg";
             case 90: return "Nerubian";
             case 91: return "LostOne";
+            case 92: return "Snagtooth";
             default: return "Haranir";
         }
     }

@@ -2,14 +2,14 @@
 #include "CoA/Tests/TestMain.h"
 
 COA_TEST(EveryOneNineNinePackRaceUsesTheCreatureAppearanceForBothGenders) {
-    for (unsigned race = 80; race <= 91; ++race) {
+    for (unsigned race = 80; race <= 92; ++race) {
         CHECK(CreatureAppearance::NewPackRace(race));
         CHECK(CreatureAppearance::Uses(race));
         CHECK(CreatureAppearance::GenderAllowed(race, 0));
         CHECK(CreatureAppearance::GenderAllowed(race, 1));
     }
     CHECK(!CreatureAppearance::NewPackRace(79));
-    CHECK(!CreatureAppearance::NewPackRace(92));
+    CHECK(!CreatureAppearance::NewPackRace(93));
 }
 
 COA_TEST(APackRaceOffersTheSkinsAndDetailsItsOwnFileHas) {
@@ -20,6 +20,9 @@ COA_TEST(APackRaceOffersTheSkinsAndDetailsItsOwnFileHas) {
     CHECK(CreatureAppearance::PackControlCount(84, 0) == 5);
     CHECK(CreatureAppearance::PackControlCount(87, 0) == 2);
     CHECK(CreatureAppearance::PackControlCount(87, 1) == 1);
+    CHECK(CreatureAppearance::Options(92, 0)[0].count == 14);
+    CHECK(CreatureAppearance::Options(92, 0)[1].count == 8);
+    CHECK(CreatureAppearance::PackControlCount(92, 0) == 2);
 }
 
 COA_TEST(APackRaceKeepsTheUnusedStockFieldsOutOfItsValidation) {

@@ -427,7 +427,7 @@ namespace CreatureAppearance
     }};
     inline constexpr std::array<char const*, 2> CentaurFemaleLabels = {{"Skin Color", "Head Style"}};
 
-    // 1.9.9 pack races (Esteria ids 80-91): skins from EsteriaPackSkins.bin, counts from each race's own .bin
+    // 1.9.9 pack races (Esteria ids 80-91) and 2.0.3's Snagtooth (92): skins from their banks, counts from each race's own .bin
     template <unsigned Skins>
     inline constexpr std::array<Option, 5> PackSkinOptions = {{ {0, Skins, 1}, {1, 1, 1}, {2, 1, 1}, {3, 1, 1}, {4, 1, 1} }};
     template <unsigned Skins, unsigned Details>
@@ -437,10 +437,11 @@ namespace CreatureAppearance
     inline constexpr std::array<char const*, 1> PackSkinLabels = {{"Skin Color"}};
     inline constexpr std::array<char const*, 2> PackDetailLabels = {{"Skin Color", "Details"}};
     inline constexpr std::array<char const*, 5> FungarianLabels = {{"Skin Color", "Markings", "Cap", "Frills", "Spores"}};
+    inline constexpr std::array<char const*, 2> SnagtoothLabels = {{"Skin Color", "Eye Color"}};
 
     constexpr bool NewPackRace(unsigned race)
     {
-        return race >= 80 && race <= 91;
+        return race >= 80 && race <= 92;
     }
 
     constexpr std::array<Option, 5> const& PackOptions(unsigned race, unsigned gender)
@@ -458,6 +459,7 @@ namespace CreatureAppearance
             case 88: return PackSkinOptions<12>;
             case 89: return PackSkinOptions<8>;
             case 90: return PackSkinOptions<8>;
+            case 92: return PackDetailOptions<14, 8>;
             default: return PackDetailOptions<9, 5>;
         }
     }
@@ -528,7 +530,7 @@ namespace CreatureAppearance
             case 79:
                 return gender ? QirajiFemale : QirajiMale;
             case 80: case 81: case 82: case 83: case 84: case 85:
-            case 86: case 87: case 88: case 89: case 90: case 91:
+            case 86: case 87: case 88: case 89: case 90: case 91: case 92:
                 return PackOptions(race, gender);
             case 68:
                 return gender ? CentaurFemale : CentaurMale;

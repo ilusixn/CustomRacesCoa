@@ -182,11 +182,14 @@ KvBodySkin const* KvSkin(char const* path)
     return KvBankSkin(bank, L"EsteriaKvSkins.bin", path);
 }
 
-// A texture only in EsteriaPackSkins.bin (1.9.9 moved the Qiraji skins there, out of the MPQs).
+// A texture only in EsteriaPackSkins.bin (1.9.9 moved the Qiraji skins there) or EsteriaSnagtoothSkins.bin (2.0.3).
 KvBodySkin const* KvPackSkin(char const* path)
 {
     static KvSkinBank bank;
-    return KvBankSkin(bank, L"EsteriaPackSkins.bin", path);
+    static KvSkinBank snagtooth;
+    if (auto const* skin = KvBankSkin(bank, L"EsteriaPackSkins.bin", path))
+        return skin;
+    return KvBankSkin(snagtooth, L"EsteriaSnagtoothSkins.bin", path);
 }
 
 KvFittingMap const* KvMap(unsigned race, unsigned gender)

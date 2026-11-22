@@ -34,15 +34,12 @@ namespace CoA::HeldGripClient {
     }
 
     bool HasHeldGrip(CM2Model* model) {
-        if (!model || !model->m_shared) {
+        // CoA Custom 2.0.3: only the held-grip bodies; a retail model's own attachment 47 dropped the off-hand to the feet.
+        if (!model || !model->m_shared || !HeldGrip::HeldGripModel(model->m_shared->m_fileName)) {
             return false;
         }
 
-        if (model->IsLoaded(0, 0)) {
-            return model->HasAttachment(HeldGrip::kLink) != 0;
-        }
-
-        return HeldGrip::HeldGripModel(model->m_shared->m_fileName);
+        return !model->IsLoaded(0, 0) || model->HasAttachment(HeldGrip::kLink) != 0;
     }
 
     GEOCOMPONENTLINKS OffHandLink(CM2Model* model, int32_t displayId) {

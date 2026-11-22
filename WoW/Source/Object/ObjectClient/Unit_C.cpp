@@ -13035,9 +13035,16 @@ int32_t CGUnit_C::OnMoveEvent(NETMESSAGE msgId, uint32_t time, CDataStore* msg) 
         case MSG_MOVE_STOP_STRAFE:
             changed = this->m_movementData.OnStrafeStop(now, status);
             break;
-        case MSG_MOVE_JUMP:
+        case MSG_MOVE_JUMP: {
+            bool springheel = (this->m_movementData.m_flags & MOVEMENTFLAG_FALLING) && this->m_unit && this->m_unit->m_unitFieldBytes0[0] == 94;
             changed = this->m_movementData.OnJump(now, status);
+
+            if (springheel) {
+                UnitSnagtoothSpringheelDust(this);
+            }
+
             break;
+        }
         case MSG_MOVE_START_TURN_LEFT:
             changed = this->OnTurnStart(now, status, 1);
             break;
@@ -15115,6 +15122,23 @@ int32_t CGUnit_C::UnsheatheLeftWeapon() {
 // VERIFY: d7553528 manual
 // OFFSET: 0x00736B60
 void CGUnit_C::SetSheatheStateAnimate() {
+    CM2Model* body = this->m_worldModel;
+
+    // CoA Custom 2.0.3: a creature body without draw/sheathe animations moves its weapons at once, with a short arm motion.
+    if (body && body->IsLoaded(0, 0) && (this->m_obj->m_type & TYPE_PLAYER)
+        && !(body->HasSequence(ANIM_SHEATH) && body->HasSequence(ANIM_HIP_SHEATH) && body->HasEvent(0x52485324) && body->HasEvent(0x4C485324))) {
+        this->SetSheatheStateInstant();
+
+        for (uint32_t motion : { 16u, 54u, 53u }) {
+            if (body->HasSequence(motion)) {
+                this->SetKeyBoneSequence(body, 3, motion, 0xFFFFFFFF, 0, 1.0f, 1, 1, 0);
+                break;
+            }
+        }
+
+        return;
+    }
+
     switch (this->m_previousSheatheState) {
         case WEAPONMODE_SHEATHEDMODE: {
             break;
@@ -25050,4 +25074,14 @@ void CGUnit_C::CleanUpVehicleBoneAnimsBeforeObjectModelChange() {
 
     vehicle->m_flags &= ~0x1;
     vehicle->m_forceFacingGuid = WOWGUID();
+}
+
+// The dust cloud of the Snagtooth's second jump (SpellVisualKit 1066), for its own and everyone else's client.
+void UnitSnagtoothSpringheelDust(CGUnit_C* unit) {
+    SpellVisualKitRec* kit = unit ? g_spellVisualKitDB.GetRecord(1066) : nullptr;
+
+    if (kit) {
+        PlaySpellVisuaKitData data(nullptr, kit, 0);
+        unit->PlaySpellVisualKit(data);
+    }
 }

@@ -609,6 +609,50 @@ int32_t CMovement_C::Interpolate(uint32_t now, uint32_t elapsed, C3Vector* posit
     return this->m_flags2 & MOVEMENTFLAG2_INTERPOLATED_MOVEMENT;
 }
 
+// CoA Custom 2.0.3, Snagtooth (race 94) Springheel: one more jump in the air, steered by the keys held then.
+static bool s_snagtoothSpringheelUsed = false;
+
+int32_t CMovement_C::SnagtoothSpringheel() {
+    CGUnit_C* unit = this->m_unit;
+
+    if (s_snagtoothSpringheelUsed || !unit || !unit->m_unit || unit->m_unit->m_unitFieldBytes0[0] != 94) {
+        return 0;
+    }
+
+    if ((this->m_flags & (MOVEMENTFLAG_ROOT | MOVEMENTFLAG_FALLING | MOVEMENTFLAG_SWIMMING | MOVEMENTFLAG_FLYING)) != MOVEMENTFLAG_FALLING
+        || (this->m_flags2 & MOVEMENTFLAG2_NO_JUMPING) || this->IsGravityDisabled() || !this->StartFalling(-7.9555473f)) {
+        return 0;
+    }
+
+    if (CGInputControl* input = CGInputControl::s_inputControl) {
+        uint32_t keys = input->m_flags;
+        bool ahead = (keys & (INPUT_MOVE_PLAYER_FORWARD_KEY | INPUT_MOVE_PLAYER_AUTORUN)) || (keys & INPUT_MOUSE_LOOK_MASK) == INPUT_MOUSE_LOOK_MASK;
+        int32_t forward = (ahead ? 1 : 0) - ((keys & INPUT_MOVE_PLAYER_BACKWARD_KEY) ? 1 : 0);
+        int32_t strafe = ((keys & INPUT_STRAFE_PLAYER_LEFT_KEY) ? 1 : 0) - ((keys & INPUT_STRAFE_PLAYER_RIGHT_KEY) ? 1 : 0);
+
+        this->m_flags &= ~(MOVEMENTFLAG_FORWARD | MOVEMENTFLAG_BACKWARD | MOVEMENTFLAG_STRAFE_LEFT | MOVEMENTFLAG_STRAFE_RIGHT
+            | MOVEMENTFLAG_PENDING_STOP | MOVEMENTFLAG_PENDING_STRAFE_STOP | MOVEMENTFLAG_PENDING_FORWARD | MOVEMENTFLAG_PENDING_BACKWARD
+            | MOVEMENTFLAG_PENDING_STRAFE_LEFT | MOVEMENTFLAG_PENDING_STRAFE_RIGHT);
+
+        if (forward) {
+            this->m_flags |= forward > 0 ? MOVEMENTFLAG_FORWARD : MOVEMENTFLAG_BACKWARD;
+        }
+
+        if (strafe) {
+            this->m_flags |= strafe > 0 ? MOVEMENTFLAG_STRAFE_LEFT : MOVEMENTFLAG_STRAFE_RIGHT;
+        }
+
+        input->m_flags = forward ? (input->m_flags | INPUT_MOVE_PLAYER_SENT) : (input->m_flags & ~INPUT_MOVE_PLAYER_SENT);
+        input->m_flags = strafe ? (input->m_flags | INPUT_STRAFE_PLAYER_SENT) : (input->m_flags & ~INPUT_STRAFE_PLAYER_SENT);
+        this->UpdateAnchors(0);
+        this->m_currentSpeed = this->GetBaseSpeed(0);
+    }
+
+    s_snagtoothSpringheelUsed = true;
+    UnitSnagtoothSpringheelDust(unit);
+    return 1;
+}
+
 // VERIFY: 14204d2d auto
 // OFFSET: 0x005FEDE0
 int32_t CMovement_C::IsJumping() const {
@@ -4850,6 +4894,8 @@ int32_t CMovement_C::UpdatePlayerMovement(uint32_t time) {
                     break;
 
                 case PMOVE_FALL:
+                    s_snagtoothSpringheelUsed = false;
+
                     if (!this->TryStartFalling()) {
                         break;
                     }
@@ -4866,6 +4912,9 @@ int32_t CMovement_C::UpdatePlayerMovement(uint32_t time) {
 
                 case PMOVE_JUMP:
                     if (this->Jump(1)) {
+                        s_snagtoothSpringheelUsed = false;
+                        sent = this->m_unit->ProcessLocalMoveEvent(time, MSG_MOVE_JUMP, event->m_needAck, 0.0f, 0, 0, 255);
+                    } else if (this->SnagtoothSpringheel()) {
                         sent = this->m_unit->ProcessLocalMoveEvent(time, MSG_MOVE_JUMP, event->m_needAck, 0.0f, 0, 0, 255);
                     }
 
