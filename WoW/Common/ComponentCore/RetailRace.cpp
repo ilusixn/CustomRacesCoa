@@ -787,10 +787,8 @@ struct Look {
     std::map<uint32_t, CTexture*> textures; // finished GPU textures for types that carry no equipment
 };
 
-// Paints the Blood Elf ear texture for the elf ear collections into an area of the Human body sheet that no Human
-// mesh samples. The .ear file (EsteriaWoW/tools/human_elf_ears.py) is 'HEAR', u16 x, y, w, h, u16 n, n * (u16 x, y)
-// tone samples, then w*h RGBA texels: rgb is detail relative to skin (128 = 1.0), alpha is coverage. The samples are
-// the head skin around the ear opening, so the ears match the skin they join for every face and skin colour.
+// Paints the elf ear texture into an unused area of the Human body sheet, toned to the head skin around the ear.
+// .ear format: docs/2026-11-23-retail-race-notes.md.
 void PaintElfEars(uint32_t modelFileDataId, Retail::Image& sheet) {
     const std::string name = "custom/humanears/" + std::to_string(modelFileDataId) + "-ears.ear";
     void* data = nullptr;
@@ -1060,9 +1058,8 @@ void FitLegacyHelmet(CCharacterComponent* character) {
     C3Vector crown(target.head[0] + donor.anchor.socket[0] - donor.anchor.head[0],
         target.head[1] + donor.anchor.socket[1] - donor.anchor.head[1],
         target.head[2] + donor.anchor.socket[2] - donor.anchor.head[2]);
-    // Legacy helmets use the donor crown convention. Bind this instance directly to the animated
-    // retail head, avoiding extra scale/rotation on authored Retail-helmet helper bones. For an
-    // identity helper this is exactly the accepted Human/Dwarf socket translation, in head space.
+    // Legacy helmets use the donor crown convention: bind straight to the animated retail head, skipping the
+    // retail helmet helper bones' scale/rotation.
     float scale = 1.0f;
     if (Retail::Centaur::Race(prefs.m_raceID)) {
         crown.x += .045f;
@@ -1165,33 +1162,20 @@ void FitLowerAttachments(CCharacterComponent* character) {
         Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
             unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
             any->m_shared ? any->m_shared->m_fileName : "?");
-    // Retail "collection" foot pieces name attachment 54/55, which sits at head height on these skeletons (re-seating them on the foot
-    // sockets 47/48 did not move them): the boots are already drawn by the body geometry, so drop the floating piece.
+    // Collection foot pieces (54-57) on a socket above 60% of the head height float: the body draws the boots, so drop them.
+    // Low ones keep their own socket; re-seating them on the foot bones 47/48 turned the boots sideways (CoA Custom 2.0.3).
+    float headHeight = 1.9f;
+    if (data->m_attachmentIndicesById.m_count > ATTACH_HELM) {
+        const uint16_t helm = data->m_attachmentIndicesById[ATTACH_HELM];
+        if (helm < data->m_attachments.m_count) headHeight = std::clamp(data->m_attachments[helm].m_position.z, 1.52f, 3.04f);
+    }
     for (CM2Model* foot = parent->m_attachList, *after = nullptr; foot; foot = after) {
         after = foot->m_attachNext;
         if (foot->m_attachmentId < 54 || foot->m_attachmentId > 57 || !IsCollectionPiece(foot)) continue;
         const uint16_t socket = foot->m_attachmentId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[foot->m_attachmentId] : 0xffff;
-        if (socket < data->m_attachments.m_count && data->m_attachments[socket].m_position.z < 1.f) continue;
+        if (socket < data->m_attachments.m_count && data->m_attachments[socket].m_position.z <= .6f * headHeight) continue;
         Log("foot piece %s race %u: removed (socket %u at head height)", foot->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(foot->m_attachmentId));
         foot->DetachFromParent();
-    }
-    for (CM2Model* any = parent->m_attachList; any; any = any->m_attachNext)
-        Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
-            unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
-            any->m_shared ? any->m_shared->m_fileName : "?");
-    // Retail "collection" foot pieces name attachment 54/55, which sits at the head on these skeletons; the feet sockets are 47 (left)
-    // and 48 (right).
-    for (CM2Model* foot = parent->m_attachList; foot; foot = foot->m_attachNext) {
-        if (foot->m_attachmentId < 54 || foot->m_attachmentId > 57 || !foot->m_shared) continue;
-        const bool left = std::strstr(foot->m_shared->m_fileName, "feet_left") != nullptr;
-        if (!left && !std::strstr(foot->m_shared->m_fileName, "feet_right")) continue;
-        const uint32_t id = left ? 47 : 48;
-        const uint16_t socket = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
-        if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) continue;
-        const auto& attachment = data->m_attachments[socket];
-        const bool fitted = foot->SetAttachmentFrame(attachment.m_bone, attachment.m_position, 1.f);
-        Log("foot piece %s race %u: socket %u bone %u %s", foot->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID),
-            id, unsigned(attachment.m_bone), fitted ? "fitted" : "not fitted");
     }
     for (CM2Model* piece = parent->m_attachList, *next = nullptr; piece; piece = next) {
         next = piece->m_attachNext;
@@ -1311,11 +1295,8 @@ uint32_t RetailRaceFormRestore(CCharacterComponent* character, CharacterPreferen
 
 void RetailRaceFormClearMemory() { g_formMemory.clear(); }
 
-// ---- Two Forms commit ---------------------------------------------------------------------------------------------
-// After a Worgen or Dracthyr is created the client commits both forms with CMSG_ESTERIA_FORM_LOOK (docs/two-forms-server.md).
-// The new character's GUID is not in SMSG_CHAR_CREATE, so the commit waits for the next character list and finds the
-// character by name, race and sex. The server answers with SMSG_ESTERIA_FORM_LOOK_ACK; without one the commit is resent
-// a few times and then dropped (the character keeps the active form's look and defaults for the other).
+// ---- Two Forms commit (docs/2026-11-23-retail-race-notes.md) -------------------------------------------------------
+// SMSG_CHAR_CREATE has no GUID, so the commit finds the new character by name, race and sex in the next list.
 
 namespace {
 
@@ -1433,9 +1414,8 @@ bool RetailFormCommitOffer(const char* name, uint32_t race, uint32_t sex, uint64
     return true;
 }
 
-// CoA: a customize, race change or faction change keeps the character's guid, and the character screen does not ask for
-// a new list after it, so the commit is sent with the reply. Without it a character changed to Dracthyr or Worgen kept
-// the server's default looks for its second form. The looks are shown at once on the character screen as well.
+// CoA: customize/race/faction change keep the guid and ask for no new list, so commit with the reply; otherwise a
+// character changed to Dracthyr or Worgen kept the server's default looks for its second form.
 void RetailFormCommitChangeResult(bool success, uint64_t guid) {
     if (g_commit.state != PendingCommit::AwaitCreate) return;
     if (!success || !guid) {
@@ -1575,9 +1555,8 @@ bool RetailRaceGeometry(CCharacterComponent* character) {
     g_active.insert(character);
     SyncCollections(character, look.recipe);
 
-    // Stock only hides geosets up to id 2000. Retail models carry more groups above it (feet 20xx, torso 22xx,
-    // customization 3xxx...), all of which would otherwise draw at once. Show just the defaults here; the
-    // recipe and equipment add the rest.
+    // Stock only hides geosets up to 2000; retail groups above it (feet 20xx, torso 22xx, customization 3xxx) would all
+    // draw at once. Show only the defaults here; the recipe and equipment add the rest.
     model->SetGeometryVisible(2001, 9999, 0);
     // Restore anatomy that no customization choice selects, including Dwarves' full head (32).
     for (const uint16_t base : Retail::DefaultRaceGeosets(look.recipe.geosets))
