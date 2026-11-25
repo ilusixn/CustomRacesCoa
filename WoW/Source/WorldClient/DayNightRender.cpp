@@ -14,6 +14,7 @@
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Tempest/CMath.h"
 #include "Engine/Source/ShaderEffect/Types.h"
+#include "WoW/Source/WorldClient/HD/HdSky.h" // HD: hdSky cvar
 
 // VERIFY: 410884f1 auto
 // OFFSET: 0x009ABB00

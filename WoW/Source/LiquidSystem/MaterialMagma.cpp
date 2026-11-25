@@ -4,6 +4,7 @@
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Model2/M2Light.h"
 #include "Engine/Source/Storm/H/storm.h"
+#include "WoW/Source/WorldClient/HD/HdCataWater.h" // HD: hdCataMagma (Cata 4.3.4 lava and slime, Vulkan)
 
 // STATIC: 0x00D450C0
 CDataAllocator Liquid::s_magmaFFPAllocator(sizeof(Liquid::CMaterialMagmaFFP), 8);
@@ -74,7 +75,9 @@ Liquid::CMaterialMagmaFFP* Liquid::CMaterialMagmaFFP::Create() {
 // VERIFY: b5c1ce43 manual
 // OFFSET: 0x008A6090
 void Liquid::CMaterialMagma::Render(Liquid::IEnvironment* environment, Liquid::IGeomFactory* geomFactory, Liquid::IWaveManager* waveManager, const C3Vector& cameraPos, const C44Matrix* transform, const CAaSphere* bounds, Liquid::CMaterialSettings* settings) {
-    HD::WaterSeen(4);  // not in the original binary: hdWaterInfo counts the materials drawn
+    // HD: hdCataMagma 1 under Vulkan draws Cata's procedural magma instead; false = the 3.3.5 material below
+    if (HD::CataMagmaRender(environment, geomFactory, cameraPos, transform, bounds, settings)) return;
+
     CGxTex* texture0 = settings->GetTexture(0, 1250);
 
     if (!texture0) {

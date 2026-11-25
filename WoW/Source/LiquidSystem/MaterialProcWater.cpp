@@ -7,6 +7,8 @@
 #include "Engine/Source/Os/TimeManager.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/ShaderEffect/Types.h"
+#include "WoW/Source/WorldClient/HD/HdWater.h" // HD: hdWater (Forever PBR water)
+#include "WoW/Source/WorldClient/HD/HdCataWater.h" // HD: hdCataWater (Cata 4.3.4 water, Vulkan)
 
 // STATIC: 0x00D4505C
 CDataAllocator Liquid::s_procWaterFFPAllocator(sizeof(Liquid::CMaterialProcWaterFFP), 8);
@@ -159,6 +161,9 @@ Liquid::CMaterialProcWaterFFP* Liquid::CMaterialProcWaterFFP::Create() {
 // VERIFY: be2b8036 manual
 // OFFSET: 0x008A48F0
 void Liquid::CMaterialProcWater::Render(Liquid::IEnvironment* environment, Liquid::IGeomFactory* geomFactory, Liquid::IWaveManager* waveManager, const C3Vector& cameraPos, const C44Matrix* transform, const CAaSphere* bounds, Liquid::CMaterialSettings* settings) {
+    // HD: hdCataWater 1 under Vulkan draws Cata's water material instead; false = the 3.3.5 material below
+    if (HD::CataWaterRender(environment, geomFactory, cameraPos, transform, bounds, settings)) return;
+
     CGxTex* texture0 = settings->GetTexture(0, 1250);
 
     if (!texture0) {
@@ -322,12 +327,12 @@ void Liquid::CMaterialProcWater::Render(Liquid::IEnvironment* environment, Liqui
         lightCount = 3;
     }
 
-    // Not in the original binary: hdWater binds Azeroth Remastered's water shaders here (false = Blizzard's)
-    bool hdWater = HD::WaterBindProcWater(settings, lightCount);
-    if (!hdWater) {
+    // HD: hdWater 1/2 binds its own shaders (and constants c12..c30) here; false = hdWater 0 or not ready: Blizzard's
+    bool hdWater = HD::WaterBindProcWater(settings, lightCount, bounds); // HD: bounds for hdWaterPlanar
+    if (!hdWater) { // HD
         g_theGxDevicePtr->RsSet(GxRs_VertexShader, Liquid::CMaterialProcWater::s_vertexShaders[lightCount]);
         g_theGxDevicePtr->RsSet(GxRs_PixelShader, Liquid::CMaterialProcWater::s_pixelShader);
-    }
+    } // HD
     g_theGxDevicePtr->Draw(&batch, 1);
     if (hdWater) HD::WaterAfterDraw();
     g_theGxDevicePtr->RsPop();

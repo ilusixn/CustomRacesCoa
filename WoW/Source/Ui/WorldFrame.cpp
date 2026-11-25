@@ -1,6 +1,11 @@
 #include "WorldFrame.h"
 #include "CoA/Source/Runtime/ClientHooks.h"
 #include "CoA/Source/Modules/SpellShadowClient.h"
+#ifdef WOWDECOMP_FSR
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/fsr/HdFsrPass.h"
+#endif
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h" // HD: hdCataRenderPerf
+
 #include "Engine/Source/Base/ConvertUTF.h"
 #include <cstring>
 #include <typeinfo>
@@ -19,6 +24,7 @@
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxTexFlags.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gx/GxSeam.h"
 #include "Engine/Source/Gxu/Gxu.h"
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Os/Time.h"
@@ -105,6 +111,19 @@
 #include "Engine/Source/ShaderEffect/Types.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
 #include "WoW/Source/WorldClient/SurfaceCover.h"
+#include "WoW/Source/WorldClient/HD/HdTime.h" // HD: hdTime cvar
+#include "WoW/Source/WorldClient/HD/HdFog.h" // HD: hdFog cvar
+#include "WoW/Source/WorldClient/HD/HdBloom.h" // HD: hdBloom / hdRays cvars
+#include "WoW/Source/WorldClient/HD/HdGrade.h" // HD: hdGrade cvar
+#include "WoW/Source/WorldClient/HD/HdGI.h" // HD: hdGI cvar
+#include "WoW/Source/WorldClient/HD/HdContactShadow.h" // HD: hdContactShadow cvar
+#ifdef WOWDECOMP_VULKAN
+// HD: wrappers in GxVulkan (hd/HdVulkanFog, HdVulkanBloom, HdVulkanGrade); each runs the original D3D9 effect off Vulkan.
+namespace HD::VulkanFog { void BeginWorld(); void EndWorld(); void FinishWorld(); }
+namespace HD::VulkanBloom { void World(); }
+namespace HD::VulkanGrade { void World(); }
+#endif
+
 
 // STATIC: 0x009F9864
 static const CURSORMODE s_skinCursorModes[2] = { SKIN_ALLIANCE_CURSOR, SKIN_HORDE_CURSOR };
@@ -1388,7 +1407,9 @@ void CGWorldFrame::SetScreenEffect(int32_t effect) {
 // VERIFY: 01c7ec1b manual
 // OFFSET: 0x004F8730
 int32_t CGWorldFrame::Update(const void* data, void* param) {
+    HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::IdleWorld); // HD: hdCataRenderPerf
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
+
 
     if (player) {
         player->UpdateActiveMoverDisplay(OsGetAsyncTimeMs());
@@ -1646,6 +1667,7 @@ void CGWorldFrame::UpdateDayNight(float deltaSec) {
     // Not in the original binary: Azeroth Remastered's hdTime (visuals 2 only).
     HD::ApplyTimeOverride(info);
 
+
     info->m_weatherIntensity = World::s_weather->m_densityBlend * World::s_weather->m_fogIntensity;
 }
 
@@ -1704,6 +1726,14 @@ void CGWorldFrame::UpdateObject(CGObject_C* object, uint32_t flags) {
 // VERIFY: 2ea40d3b manual
 // OFFSET: 0x004F8EA0
 void CGWorldFrame::OnWorldRender() {
+    // HD: the Vulkan device's seam (Engine/Source/Gx/GxSeam.h): its bracket runs this function inside its own.
+    if (GxSeamEnter(GxSeam_WorldOnRender)) {
+        GxSeamBracket<void (*)(void*, void*)>(GxSeam_WorldOnRender)(this, nullptr);
+        return;
+    }
+
+    HD::CataRenderPerf::Scope hdPerfWorld(HD::CataRenderPerf::Stage::WorldFrame); // HD: after the seam, counted once
+
     CRect window = { 0.0f, 0.0f, 0.0f, 0.0f };
     g_theGxDevicePtr->CapsWindowSize(window);
 
@@ -1719,6 +1749,11 @@ void CGWorldFrame::OnWorldRender() {
     GxRsSet(GxRs_Multisample, 1);
     CGWorldFrame::UpdateScreenEffectParams();
     FFX::Start();
+#ifdef WOWDECOMP_VULKAN
+    HD::VulkanFog::BeginWorld(); // HD: hdFog (D3D9: FogBeginWorld; Vulkan: nothing to do here)
+#else
+    HD::FogBeginWorld(); // HD: hdFog cvar (world depth goes to a readable texture)
+#endif
 
     CRect fullViewport = { 0.0f, 0.0f, 1.0f, 1.0f };
 
@@ -1791,59 +1826,80 @@ void CGWorldFrame::OnWorldRender() {
     scene->SetFloat18(-CWorld::s_unk_CD7758);
     scene->m_passMask = CWorld::m_M2PassMask;
     LumenHook(&LumenveilCallbacks::opaqueBegin);
-    scene->Draw(M2PASS_0);
+    { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::M2Opaque); scene->Draw(M2PASS_0); }
     LuxHook(&LuxCallbacks::opaqueDone);
     LumenHook(&LumenveilCallbacks::opaqueDone);
-    HD::CaptureCamera();
-    // Not in the original binary: Azeroth Remastered's ambient occlusion on the opaque world (visuals 2 only).
-    HD::AO::World();
+
 
     if (s_spellShadowStyle < NUM_SPELL_SHADOWS) {
         DrawSpellCursorShadow(0x200122);
     }
 
-    GxuSortDrawList(GxuCat_0, GxuSort_VtxStream, *World::GetCamPos());
-    GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
-    HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
-    CWorldScene::RenderDetailDoodads();
-    // Not in the original binary: Azeroth Remastered's contact shadows, then its one-bounce GI, on the opaque world and
-    // the grass, before the water and the transparent models (visuals 2 only).
-    HD::ContactShadowRenderOpaque();
-    HD::GIRenderOpaque();
-    HD::Frame::Close();
+    {
+        HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::DrawLists);
+        GxuSortDrawList(GxuCat_0, GxuSort_VtxStream, *World::GetCamPos());
+        GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
+    }
 
+    CWorldScene::RenderDetailDoodads();
+    {
+        HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::HdOpaque);
+        HD::ContactShadowRenderOpaque(); // HD: hdContactShadow (small sun shadows on the opaque world, before hdGI)
+        HD::GIRenderOpaque(); // HD: hdGI (one colour bounce on the opaque world, before water and transparent models)
+    }
+
+
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Pass::MaskBoundary(0);
+#endif
     if (World::SceneCamLiquidStatus(nullptr)) {
         CWorldScene::RenderBarriers(this->m_elapsedSec);
-        scene->Draw(M2PASS_1);
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::M2Alpha); scene->Draw(M2PASS_1); }
         CWorldScene::RenderWeather();
-        CWorldScene::RenderLiquidPass();
-        scene->Draw(M2PASS_2);
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::Liquid); CWorldScene::RenderLiquidPass(); }
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::M2Alpha); scene->Draw(M2PASS_2); }
     } else {
-        scene->Draw(M2PASS_2);
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::M2Alpha); scene->Draw(M2PASS_2); }
         LuxHook(&LuxCallbacks::liquidBegin);
         LumenHook(&LumenveilCallbacks::liquidBegin);
-        CWorldScene::RenderLiquidPass();
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::Liquid); CWorldScene::RenderLiquidPass(); }
         LuxHook(&LuxCallbacks::liquidEnd);
         LumenHook(&LumenveilCallbacks::liquidEnd);
+
         CWorldScene::RenderWeather();
         CWorldScene::RenderBarriers(this->m_elapsedSec);
-        scene->Draw(M2PASS_1);
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::M2Alpha); scene->Draw(M2PASS_1); }
     }
 
     if (s_spellShadowStyle < NUM_SPELL_SHADOWS) {
         DrawSpellCursorShadow(0x20000);
     }
 
-    // Not in the original binary: Azeroth Remastered's volumetric fog over the world, its liquids and weather, before
-    // the spells and particles (visuals 2 only).
-    HD::Fog::World();
-    SpellVisualsTick();
-    SpellVisualsRender();
-    CGUnit_C::RenderMissileTrajectoryTargetingTexture();
-    this->ClearTrackedObjects();
-    CWorldScene::RenderParticulate();
-    GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
-    GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Pass::MaskBoundary(1);
+#endif
+#ifdef WOWDECOMP_VULKAN
+    { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::PostFx); HD::VulkanFog::EndWorld(); } // HD: hdFog (D3D9: FogEndWorld; Vulkan: AfterWorldBeforeSpells point)
+#else
+    HD::FogEndWorld(); // HD: hdFog cvar (fog pass over the finished world)
+#endif
+
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Pass::MaskBoundary(2);
+#endif
+    {
+        HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::Spells);
+        SpellVisualsTick();
+        SpellVisualsRender();
+        CGUnit_C::RenderMissileTrajectoryTargetingTexture();
+        this->ClearTrackedObjects();
+        CWorldScene::RenderParticulate();
+    }
+    {
+        HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::DrawLists);
+        GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
+        GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
+    }
 
     // LuxVelum draws the sun and moon glare itself when it returns non-zero.
     if (!(g_luxVelum && g_luxVelum->glareBegin && g_luxVelum->glareBegin())) {
@@ -1851,12 +1907,19 @@ void CGWorldFrame::OnWorldRender() {
     }
 
     LuxHook(&LuxCallbacks::glareEnd);
+
     PlayerNameUpdateLate();
-    // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
-    // world (visuals 2 only).
-    HD::Bloom::World();
-    HD::Grade::World();
-    HD::Frame::Close();
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Pass::MaskBoundary(3);
+#endif
+#ifdef WOWDECOMP_VULKAN
+    { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::PostFx); HD::VulkanBloom::World(); } // HD: hdBloom / hdRays (D3D9: BloomWorld; Vulkan: AfterWorldBloom point)
+    { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::PostFx); HD::VulkanGrade::World(); } // HD: hdGrade (D3D9: GradeWorld; Vulkan: AfterWorldGrade point)
+#else
+    HD::BloomWorld(); // HD: hdBloom / hdRays (halo and sun rays over the finished world)
+    HD::GradeWorld(); // HD: hdGrade (WoW Forever colour grading)
+#endif
+
 
     if (CWorld::enables & 0x20000000) {
         GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
@@ -1869,6 +1932,11 @@ void CGWorldFrame::OnWorldRender() {
     LuxHook(&LuxCallbacks::worldDone);
     LumenHook(&LumenveilCallbacks::worldDone);
     FFX::Finish();
+#ifdef WOWDECOMP_VULKAN
+    HD::VulkanFog::FinishWorld(); // HD: hdFog (D3D9: FogFinishWorld)
+#else
+    HD::FogFinishWorld(); // HD: hdFog cvar
+#endif
     CVehiclePassenger_C::PostRenderUpdateAll();
 }
 
@@ -1877,6 +1945,7 @@ void CGWorldFrame::OnWorldRender() {
 int32_t CGWorldFrame::ObjectEnumProc(void* param, uint32_t flags, uint64_t guid, uintptr_t param32) {
     // CoA: AscItemCollections.cpp:sub_102caea0 (orig hook 0x4F9F70) -- the DLL stores the guid argument in
     // DAT_10be3580 / 3584, which nothing reads; nothing observable, so nothing is done here.
+
     CGWorldFrame* frame = CGWorldFrame::s_currentWorldFrame;
     CGObject_C* object = ClntObjMgrObjectPtr(WOWGUID{ guid }, TYPE_OBJECT, __FILE__, __LINE__);
 

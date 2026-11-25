@@ -123,6 +123,7 @@
 #include "WoW/Source/WowSysMessageOutput.h"
 #include "GameVersion.h"
 #include "CoA/Source/Runtime/Log.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h" // HD: hdCataRenderPerf
 
 namespace {
 
@@ -474,6 +475,7 @@ static void MovementInit() {
 // VERIFY: abdc92c0 auto
 // OFFSET: 0x00401FD0
 static int32_t PollNet(const void* data, void* param) {
+    HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::PollNet); // HD: hdCataRenderPerf
     RealmConnection::PollNet(nullptr, nullptr);
     WardenClient_Process();
     return 1;

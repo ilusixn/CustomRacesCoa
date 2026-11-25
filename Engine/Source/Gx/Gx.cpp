@@ -211,10 +211,26 @@ CGxDevice* CreateGxDevice(EGxApi api, GxWindowProc windowProc, const CGxFormat& 
             g_theGxDevicePtr = device;
             break;
 
+#if defined(WOWDECOMP_VULKAN)
+        // HD: Vulkan backend. If it cannot start, the client starts on D3D9 instead of failing.
         case GxApi_Vulkan:
             device = CreateCGxDeviceVulkan();
             g_theGxDevicePtr = device;
+
+            if (device && device->DeviceCreate(windowProc, format)) {
+                return g_theGxDevicePtr;
+            }
+
+            GxLog("CreateGxDevice(): Vulkan unavailable, falling back to D3D9");
+
+            if (device) {
+                delete device;
+            }
+
+            device = CreateCGxDeviceD3d();
+            g_theGxDevicePtr = device;
             break;
+#endif
 
         default:
             device = g_theGxDevicePtr;

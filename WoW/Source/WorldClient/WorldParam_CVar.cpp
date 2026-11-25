@@ -1,3 +1,8 @@
+#include "WoW/Source/WorldClient/HD/HdCataHorizonIndex.h"
+#include "WoW/Source/WorldClient/HD/HdCataOptimNative.h"
+#include "WoW/Source/WorldClient/HD/HdCataWmoStreaming.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h"
+#include "WoW/Source/WorldClient/HD/HdCataViewDistance.h" // HD: Cata view policy
 #include "WorldParam.h"
 #include <cstdio>
 #include <new>
@@ -669,4 +674,9 @@ void CWorldParam::Initialize() {
         CWorldParam::SetDefaultParticleDensity();
         CWorldParam::SetDefaultProjectedTextures();
     }
+    HD::CataHorizonIndex::Initialize();
+    HD::CataWmoStreaming::Initialize();
+    HD::CataRenderPerf::Initialize();
+    HD::CataOptim::Native335::InitializeSettings(); // HD: Cata terrain/grass optimisation switches, all 0
+    HD::CataViewDistance::Initialize(); // HD: apply only after the native CVars exist
 }

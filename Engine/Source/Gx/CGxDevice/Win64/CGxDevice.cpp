@@ -42,6 +42,7 @@ int32_t CGxDevice::AdapterFormats(EGxApi api, TSGrowableArray<CGxFormat>& format
 
         case GxApi_D3d9:
         case GxApi_D3d11:
+        case GxApi_Vulkan: // HD: Vulkan offers the same display modes; D3D9 lists them
             CGxDevice::D3dAdapterFormats(formats);
             break;
 

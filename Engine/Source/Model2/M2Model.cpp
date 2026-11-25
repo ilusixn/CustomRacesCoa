@@ -1,5 +1,10 @@
 #include "Engine/Source/Model2/EsteriaHooks.h"
 #include "Engine/Source/Retail/BodyShape.h"
+#ifdef WOWDECOMP_FSR
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/fsr/HdFsrRigid.h"
+#endif
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/lamp/HdLampHooks.h"
+#include "Engine/Source/Model2/HdExtraLamps.h"
 #include <algorithm>
 #include <vector>
 #include <cfloat>
@@ -48,6 +53,7 @@
 #include "Engine/Source/Tempest/CImVector.h"
 #include "Engine/Source/Tempest/CMath.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
+#include "WoW/Source/WorldClient/HD/HdLights.h"
 #include "WoW/Source/Object/ObjectClient/Types.h"
 
 // STATIC: 0x00A45570
@@ -206,6 +212,10 @@ void CM2Model::DetachFromScene() {
             CM2Light* light = &this->m_lights[i].m_light;
             light->Unlink();
             light->m_scene = nullptr;
+            HD::LightsForget(light); // HD: hdLights keeps a lamp's last state while its model is in the scene
+#ifdef WOWDECOMP_VULKAN
+            HD::Lamp::Native::Forget(light);
+#endif
         }
     }
 
@@ -486,6 +496,9 @@ void CM2Model::ChangeEmittersFrameOfReference(const C44Matrix* matrix) {
 // VERIFY: 2e7cc77d auto
 // OFFSET: 0x00824460
 void CM2Model::ChangeFrameOfReference(const C44Matrix* matrix) {
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Forget(this);
+#endif
     if (!(this->m_fFlags & 1)) {
         return;
     }
@@ -672,6 +685,10 @@ void CM2Model::FreeExternalResources() {
     if (this->m_lights) {
         for (uint32_t i = 0; i < data->m_lights.m_count; i++) {
             this->m_lights[i].m_light.SetVisible(0);
+            HD::LightsForget(&this->m_lights[i].m_light); // HD
+#ifdef WOWDECOMP_VULKAN
+            HD::Lamp::Native::Forget(&this->m_lights[i].m_light);
+#endif
         }
     }
 
@@ -2841,8 +2858,23 @@ void CM2Model::AnimateST() {
             visible = 0;
         }
 
+        if (visible && HD::ExtraLamps::HideLight(this->m_shared, this, i, data->m_lights.m_count)) visible = 0; // HD: hdExtraLampsObjects
+
+        // HD: our added lamp light is lit at night only (hdExtraLampsDay): colour from its tracks times the night
+        float night = HD::ExtraLamps::LightScale(this->m_shared, i, data->m_lights.m_count);
+        if (night >= 0.0f) {
+            float dir = light->m_diffuseIntensityTrack.m_currentValue * this->m_effectiveAlpha * night;
+            float amb = light->m_ambientIntensityTrack.m_currentValue * this->m_effectiveAlpha * night;
+            light->m_light.m_dirColor = C3Vector(light->m_diffuseColorTrack.m_currentValue.x * dir, light->m_diffuseColorTrack.m_currentValue.y * dir, light->m_diffuseColorTrack.m_currentValue.z * dir);
+            light->m_light.m_ambColor = C3Vector(light->m_ambientColorTrack.m_currentValue.x * amb, light->m_ambientColorTrack.m_currentValue.y * amb, light->m_ambientColorTrack.m_currentValue.z * amb);
+            if (!(night > 0.0f)) visible = 0;
+        }
+
         light->m_light.SetVisible(visible);
         light->m_light.m_stamp = this->m_scene->m_frameStamp;
+#ifdef WOWDECOMP_VULKAN
+        HD::Lamp::Native::Track(&light->m_light,reinterpret_cast<uintptr_t>(this));
+#endif
     }
 
     for (uint32_t i = 0; i < data->m_cameras.m_count; i++) {
@@ -4045,6 +4077,9 @@ M2BatchRange::M2BatchRange() {
 // VERIFY: 2ddf06e6 manual
 // OFFSET: 0x0082BE60
 CM2Model::CM2Model() {
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Forget(this);
+#endif
     this->m_scaleSq = 0.0f;
     this->m_refCount = 1;
     this->m_fFlags = (this->m_fFlags & 0xFF800000) | 0x340;
@@ -4233,6 +4268,10 @@ void CM2Model::FreeInternalResources() {
     if (this->m_lights) {
         for (uint32_t i = 0; i < data->m_lights.m_count; i++) {
             this->m_lights[i].m_light.Unlink();
+            HD::LightsForget(&this->m_lights[i].m_light); // HD
+#ifdef WOWDECOMP_VULKAN
+            HD::Lamp::Native::Forget(&this->m_lights[i].m_light);
+#endif
         }
 
         this->m_lights = nullptr;
@@ -6615,6 +6654,9 @@ void CM2Model::SetupLighting() {
             this->m_lightingCallback(this, &this->m_lighting, this->m_lightingArg);
         }
 
+        #ifdef WOWDECOMP_VULKAN
+        HD::Lamp::Native::Repair(&this->m_lighting);
+        #endif
         this->m_lighting.SetupSunlight();
         this->m_lighting.CameraSpace();
     }
@@ -6957,6 +6999,10 @@ CM2Model::~CM2Model() {
     BodyShape::Forget(this); // CoA: body sliders
     this->ReleaseBodyShapeBuffer();
     delete[] this->m_bodyShapeVertices;
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Forget(this);
+#endif
+    HD::ExtraLamps::SetObjectModel(this, false); // HD
     CM2Model* model30 = this->m_model30;
 
     if (model30 && model30->m_refCount-- == 1) {
@@ -8074,9 +8120,20 @@ void CM2Model::AttachToSceneRecursive(CM2Scene* scene) {
     }
 }
 
+// HD: Traps\SpellObject_Invisible*.m2 are server-side markers (a white 1.4 yd quad, displayId 1287) that the
+// world never shows, but their quad still cast a lone square shadow on the ground. Keep them out of the shadow maps.
+static bool HdIsInvisibleMarker(const CM2Shared* shared) {
+    const char* name = shared ? shared->m_fileNameWithoutPath : nullptr;
+    return name && SStrCmpI(name, "SpellObject_Invisible", 21) == 0;
+}
+
 // VERIFY: 3596777a manual
 // OFFSET: 0x00834660
 void CM2Model::GatherModelBatchesShadowMap(CModelBatchList& untextured, CModelBatchList& textured) {
+    if (HdIsInvisibleMarker(this->m_shared)) {
+        return; // HD: invisible marker, no shadow
+    }
+
     if (!(this->m_fFlags & 1)) {
         if (!(this->m_flags & 0x20)) {
             return;
