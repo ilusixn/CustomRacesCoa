@@ -1,6 +1,8 @@
 #ifndef WOW_SOURCE_WORLDCLIENT_HD_HDGRASSWIND_H
 #define WOW_SOURCE_WORLDCLIENT_HD_HDGRASSWIND_H
 
+#include <cstdint>
+
 // Waystone HD: grass wind and grass parting around the player (not part of the original client).
 // Algorithm and default values adapted from wxl-grasswind (WarcraftXL, by iThorgrim, GPLv3,
 // https://www.gnu.org/licenses/): WarcraftXL patches Blizzard's grass bytecode, here the same motion lives in our own
@@ -29,6 +31,13 @@ namespace HD {
     // c53..c59 (28 floats) for one grass chunk. chunkOffset = the chunk's translation in the grass world matrix
     // (CWorldScene::RenderDetailDoodads: chunk->m_topLeftCoords - CWorldScene::s_activeWorldView).
     void GrassWindConstants(float chunkOffsetX, float chunkOffsetY, float chunkOffsetZ, float* out);
+
+    // CoA64 (Living Azeroth): true while hdGrassWind or hdGrassReact is on.
+    bool GrassWindWanted();
+    // CoA64: the plant class of a GroundEffectDoodad (0 = default bend); doodads bake into batches of one class.
+    uint16_t GrassWindClassOf(uint32_t doodadId, bool modelMapped = false, float modelRootV = 0.0f, float modelTipV = 0.0f);
+    // CoA64: c54..c58 (20 floats) of a chunk's constants, rewritten for one class's stiffness and bend.
+    void GrassWindBatchConstants(uint16_t windClass, const float* chunk, float* out);
 }
 
 #endif

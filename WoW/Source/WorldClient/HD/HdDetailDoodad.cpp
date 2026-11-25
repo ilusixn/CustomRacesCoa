@@ -384,6 +384,7 @@ void main(
     int32_t s_shownState = -1;
     int32_t s_inUse = 0;                     // shaders holding our code right now (shown in hdGrassInfo)
     bool s_ours = false;                     // all 14 grass shaders hold our code (vertex constants are needed)
+    uint16_t s_batchClass = 0;               // CoA64: the plant class c54..c58 hold now
     float s_vertexConstants[44];             // c49..c52 for this frame (DetailDoodadShaders), HD: c53..c59 grass wind per chunk
 
     struct Retired { IUnknown* object; ULONGLONG time; };
@@ -610,6 +611,16 @@ void HD::DetailDoodadVertexConstants(const C44Matrix& world) {
     // HD: c53..c59 grass wind for this chunk (world = translation chunk corner - s_activeWorldView)
     HD::GrassWindConstants(world.d0, world.d1, world.d2, s_vertexConstants + 16);
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, s_vertexConstants, 11);
+    s_batchClass = 0;
+}
+
+void HD::DetailDoodadBatchConstants(uint16_t windClass) {
+    // CoA64 (Living Azeroth): c54..c58 for this batch's plant; class 0 is what the chunk uploaded.
+    if (!s_ours || windClass == s_batchClass) return;
+    float rows[20];
+    HD::GrassWindBatchConstants(windClass, s_vertexConstants + 16, rows);
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 54, rows, 5);
+    s_batchClass = windClass;
 }
 
 void HD::DetailDoodadShadersForget() {

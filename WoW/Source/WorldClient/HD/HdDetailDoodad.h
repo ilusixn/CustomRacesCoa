@@ -40,6 +40,8 @@ namespace HD {
     // vertex shader, HD: and c53..c59 grass wind for this chunk (HdGrassWind.h; world = the chunk's grass world
     // matrix) (nothing when Blizzard's shaders are in place).
     void DetailDoodadVertexConstants(const C44Matrix& world);
+    // CoA64: c54..c58 for one batch: how its plant bends (windClass from HD::GrassWindClassOf).
+    void DetailDoodadBatchConstants(uint16_t windClass);
 
     // Called in CDetailDoodad::Destroy before the shaders are released (Claude BLZ1: their code stays ours).
     void DetailDoodadShadersForget();

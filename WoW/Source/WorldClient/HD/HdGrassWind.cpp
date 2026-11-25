@@ -1,10 +1,14 @@
-// Waystone HD: grass wind and grass parting around the player.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Not in the original binary. Azeroth Remastered (Waystone HD): grass wind and grass parting around the player.
 // Algorithm and default values adapted from wxl-grasswind (WarcraftXL, by iThorgrim), GPLv3:
 // this program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
 // License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
 // version. It is distributed WITHOUT ANY WARRANTY. See <https://www.gnu.org/licenses/>.
 #include "WoW/Source/WorldClient/HD/HdGrassWind.h"
+#include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 #include <windows.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
@@ -12,16 +16,10 @@
 #include "WoW/Source/Object/ObjectClient/Object_C.h"
 #include "WoW/Source/UIUtil/Camera.h"
 #include "WoW/Source/Ui/WorldFrame.h"
+#include "WoW/Source/Object/ObjectClient/Unit_C.h"
+#include "WoW/Source/WorldClient/CustomTable.h"
+#include "WoW/Source/WorldClient/LivingWind.h"
 #include "WoW/Source/WorldClient/World.h"
-#ifdef WOWDECOMP_LUMEN
-// Claude 2026-11-02, kit commun R1 lot G1: Seyris wind model (GPLv3, hd/seyris), read only of map, area and weather.
-#include "Engine/Source/Gx/CGxDeviceVulkan/hd/seyris/SxCore.h"
-#include "WoW/Source/DB/DBClient/DBClient.h"
-#include "WoW/Source/WorldClient/Map.h"
-#include "WoW/Source/WorldClient/MapWeather.h"
-#include <cstdio>
-#include <cstring>
-#endif
 
 namespace {
     const double kTwoPi = 6.283185307179586;
@@ -48,6 +46,78 @@ namespace {
     CVar* s_strength = nullptr;
     CVar* s_react = nullptr;
     CVar* s_radius = nullptr;
+    CVar* s_followWorld = nullptr;
+    CVar* s_reactUnits = nullptr;
+    CVar* s_unitScale = nullptr;
+    CVar* s_mountedScale = nullptr;
+
+    // Not in the donor: grass parts around the units near the player too (seyris-living-azeroth's Actors), each sized by
+    // its own bounding radius, wider while mounted. The player is actor 0 (hdGrassReactRadius); 7 nearest units after it.
+    constexpr int kActors = 8;
+    constexpr float kActorRange = 40.0f;       // yards from the player a unit still parts grass
+    constexpr float kMinUnitRadius = 0.5f;
+    struct Actor {
+        C3Vector pos;
+        float radius;
+        float distSq;
+    };
+    Actor s_actors[kActors];
+    int s_actorCount = 0;
+
+    // GroundEffectDoodadWind.cdbc (ID, Flags, Stiffness, RootV, TipV): per-doodad overrides of the bend. Doodads with a
+    // row bake into batches of their own (CDetailDoodadInst::AddDoodad), whose c68 says how they bend.
+    struct WindClass {
+        uint32_t flags;      // 0x1 no wind, 0x2 no push, 0x10 root and tip swapped
+        float stiffness;     // 0 flexible .. 1 rigid: scales wind and push
+        float rootV, tipV;   // texture V of the foot and the tip; -1 = the default (foot at V 1, tip at V 0)
+    };
+    std::vector<WindClass> s_classes;               // index = class - 1
+    std::unordered_map<uint32_t, uint16_t> s_classOf;
+    bool s_classesLoaded = false;
+
+    void LoadClasses() {
+        s_classesLoaded = true;
+        CustomTable::Table table;
+        char status[160];
+        if (!CustomTable::LoadTable("DBFilesClient\\GroundEffectDoodadWind.cdbc", 5, table, status, sizeof status)) return;
+        for (uint32_t r = 0; r < table.Rows() && s_classes.size() < 0xFFFE; ++r) {
+            s_classes.push_back(WindClass{ table.U(r, 1), table.F(r, 2), table.F(r, 3), table.F(r, 4) });
+            s_classOf[table.U(r, 0)] = static_cast<uint16_t>(s_classes.size());
+        }
+    }
+
+    int32_t CollectUnit(WOWGUID guid, void* param) {
+        const CGObject_C* self = static_cast<const CGObject_C*>(param);
+        CGObject_C* object = ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__);
+        if (!object || object == self) return 1;
+        CGUnit_C* unit = static_cast<CGUnit_C*>(object);
+        const C3Vector pos = unit->GetPosition();
+        const float dx = pos.x - s_actors[0].pos.x, dy = pos.y - s_actors[0].pos.y, dz = pos.z - s_actors[0].pos.z;
+        const float distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > kActorRange * kActorRange) return 1;
+        float radius = std::max(kMinUnitRadius, (unit->m_unit ? unit->m_unit->m_unitFieldBoundingradius : 0.5f) * (s_unitScale ? s_unitScale->m_floatValue : 2.0f));
+        if (unit->IsMounted()) radius *= s_mountedScale ? s_mountedScale->m_floatValue : 2.0f;
+        // keep the nearest: when full, replace the farthest unit (never the player in slot 0)
+        int slot = s_actorCount < kActors ? s_actorCount++ : -1;
+        if (slot < 0) {
+            slot = 1;
+            for (int i = 2; i < kActors; i++) {
+                if (s_actors[i].distSq > s_actors[slot].distSq) slot = i;
+            }
+            if (s_actors[slot].distSq <= distSq) return 1;
+        }
+        s_actors[slot] = Actor{ pos, std::min(radius, 20.0f), distSq };
+        return 1;
+    }
+    bool s_world = false;                  // this frame follows the world wind
+
+    // The world wind's strength on an 8 x 8 grid around the player (shelter under roofs, lee behind walls and gusts already
+    // in it), 8 yards apart, sampled per blade by the grass vertex shader (c100..c163, x = the sample; c69 per chunk).
+    constexpr int kGrid = 8;
+    constexpr float kGridSpacing = 8.0f;
+    float s_grid[kGrid * kGrid * 4];
+    float s_gridOrigin[2] = { 0.0f, 0.0f };
+    bool s_gridOn = false;
 
     // this frame (GrassWindPrepare)
     ULONGLONG s_lastTick = 0;
@@ -71,94 +141,11 @@ namespace {
     bool PlayerPosition(C3Vector* position) {
         CGCamera* camera = CGWorldFrame::GetActiveCamera();
         if (!camera) return false;
-        CGObject_C* object = ClntObjMgrObjectPtr(camera->m_targetGUID, TYPEMASK_OBJECT, __FILE__, __LINE__);
+        CGObject_C* object = ClntObjMgrObjectPtr(camera->m_targetGUID, TYPE_OBJECT, __FILE__, __LINE__);
         if (!object) return false;
         *position = object->GetPosition();
         return true;
     }
-
-#ifdef WOWDECOMP_LUMEN
-    // Lot G1 (Seyris S2): hdSxWind 1 = the FORCE of the wind comes from the Seyris wind model at the player: the
-    // zone's profile (Vulkan\seyris\WindProfile.cdbc, subzone > zone > map > world), the native weather intensity
-    // and its travelling gusts, eased by the model. The sway itself is unchanged: same shader, same c53..c59, same
-    // heading (hdGrassWindDirection), so the FSR motion path and the For Ever grass light do not move. A heading that
-    // turns with time is NOT taken: the waves' phase is k . world position, turning k would make far grass flicker.
-    // hdSxWind 0 (default) = exactly the old wind. hdSxInfo (read only) says what was used.
-    const float kSxReference = 0.475f; // the profile file's world default (ground wind .3 .. .65): its middle = strength 1
-    CVar* s_sxWind = nullptr;
-    CVar* s_sxInfo = nullptr;
-    HD::Seyris::Cdbc s_sxTable;
-    bool s_sxTried = false;
-    HD::Seyris::WindModel s_sxModel;
-    bool s_sxRunning = false;
-    double s_sxSeconds = 0.0;
-    double s_sxInfoAt = -1.0;
-
-    void SxStatus(const char* text) {
-        if (!s_sxInfo) return;
-        if (!s_sxInfo->m_stringValue.m_str || std::strcmp(s_sxInfo->m_stringValue.m_str, text)) { s_sxInfo->SetReadOnly(false); s_sxInfo->InternalSet(text, true, false, false, false); } // read-only cvars ignore InternalSet
-        s_sxInfo->SetReadOnly(true);
-    }
-
-    // The area chain under the player, subzone first (AreaTable parents), at most 16.
-    HD::Seyris::Place SxPlace(const C3Vector& player) {
-        HD::Seyris::Place place;
-        place.map = s_mapId;
-        int32_t id = CMap::bDungeon ? 0 : CMap::QueryAreaIdTerrain(&player);
-        while (id > 0 && place.areaCount < 16) {
-            bool seen = false;
-            for (uint32_t i = 0; i < place.areaCount; i++) seen |= place.areas[i] == static_cast<uint32_t>(id);
-            if (seen) break;
-            place.areas[place.areaCount++] = static_cast<uint32_t>(id);
-            const AreaTableRec* area = g_areaTableDB.GetRecord(id);
-            id = area ? area->m_parentAreaID : 0;
-        }
-        return place;
-    }
-
-    // Returns the strength multiplier (1 = the old wind) and the speed multiplier, or false = keep the old wind.
-    bool SeyrisWind(double dt, float* strengthScale, float* speedScale) {
-        if (!s_sxWind) {
-            s_sxWind = CVar::Register("hdSxWind", "HD: 1 = grass wind force from the Seyris wind model (zone, weather, gusts), 0 = old wind", 1, "0", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-            s_sxInfo = CVar::LookupRegistered("hdSxInfo");
-            if (!s_sxInfo) s_sxInfo = CVar::Register("hdSxInfo", "HD: Seyris wind state (read only)", 0, "off", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-            SxStatus("off");
-        }
-        if (!s_sxWind || s_sxWind->m_intValue == 0) {
-            if (s_sxRunning) { s_sxModel.Reset(); s_sxRunning = false; SxStatus("off"); }
-            return false;
-        }
-        if (!s_sxTried) {
-            s_sxTried = true;
-            s_sxTable.Load("Vulkan\\seyris\\WindProfile.cdbc");
-        }
-        if (s_sxTable.Rows() == 0) { SxStatus("WindProfile.cdbc absent ou invalide : vent d'origine"); return false; }
-        C3Vector player;
-        if (!PlayerPosition(&player)) return false;
-        HD::Seyris::Place place = SxPlace(player);
-        float weather = 0.0f;
-        if (World::s_weather && World::s_weather->GetType() != 0) {
-            weather = World::s_weather->m_intensity;
-            weather = std::isfinite(weather) ? Clamp(weather, 0.0f, 1.0f) : 0.0f;
-        }
-        s_sxSeconds += dt;
-        s_sxModel.Update(HD::Seyris::ResolveWind(s_sxTable, place), place.map, weather, s_sxSeconds, dt);
-        s_sxRunning = true;
-        HD::Seyris::WindSample sample = s_sxModel.At({ player.x, player.y, player.z });
-        float force = std::sqrt(sample.x * sample.x + sample.y * sample.y);
-        if (!std::isfinite(force)) force = 0.0f;
-        *strengthScale = Clamp(force / kSxReference, 0.0f, 6.0f);
-        *speedScale = Clamp(0.5f + 0.5f * *strengthScale, 0.5f, 2.5f);
-        if (s_sxInfoAt < 0.0 || s_sxSeconds - s_sxInfoAt > 0.25) {
-            s_sxInfoAt = s_sxSeconds;
-            char text[160];
-            std::snprintf(text, sizeof(text), "vent Seyris : carte %d, zone %u, meteo %.2f, force x%.2f, rafale %.2f",
-                place.map, place.areaCount ? place.areas[0] : 0u, weather, *strengthScale, sample.gust);
-            SxStatus(text);
-        }
-        return true;
-    }
-#endif
 }
 
 void HD::GrassWindRegister() {
@@ -171,6 +158,15 @@ void HD::GrassWindRegister() {
     s_strength = CVar::Register("hdGrassWindStrength", "HD: grass wind sway multiplier (1 = default)", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_react = CVar::Register("hdGrassReact", "HD: 1 = grass parts around the player, 0 = off", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
     s_radius = CVar::Register("hdGrassReactRadius", "HD: radius of the grass parting, yards", 1, "2", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_followWorld = CVar::Register("hdGrassWindFollowWorld", "Grass wind follows the world wind (WindProfile.cdbc) where it blows", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_reactUnits = CVar::Register("hdGrassReactUnits", "Grass parts around the creatures and players near you too", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_unitScale = CVar::Register("hdGrassReactUnitScale", "Grass parting around a unit: radius as a multiple of its bounding radius", 1, "2", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    s_mountedScale = CVar::Register("hdGrassReactMountedScale", "Grass parting: how much wider it is around a mounted unit (you too)", 1, "2", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+}
+
+bool HD::GrassWindWanted() {
+    HD::GrassWindRegister();
+    return (s_wind && s_wind->m_intValue != 0) || (s_react && s_react->m_intValue != 0);
 }
 
 void HD::GrassWindPrepare() {
@@ -184,11 +180,34 @@ void HD::GrassWindPrepare() {
     float speed = s_speed ? s_speed->m_floatValue : 3.0f;
     float heading = s_direction ? s_direction->m_floatValue : 45.0f;
     float strength = s_strength ? Clamp(s_strength->m_floatValue, 0.0f, 50.0f) : 1.0f;
-#ifdef WOWDECOMP_LUMEN
-    float sxStrength = 1.0f, sxSpeed = 1.0f;
-    if (wind && SeyrisWind(dt, &sxStrength, &sxSpeed)) { strength = Clamp(strength * sxStrength, 0.0f, 50.0f); speed *= sxSpeed; } // lot G1
-#endif
     if (!wind) strength = 0.0f;
+    // Not in the donor: the world wind (LivingWind.h) sets the heading, and its strength scales the sway; half strength
+    // gives the slider's sway, calm places stand still. The gust passing over the player swells all of it at once (a
+    // gust per chunk would show the chunk seams).
+    s_world = wind && (!s_followWorld || s_followWorld->m_intValue != 0) && LivingWind::Active();
+    s_gridOn = false;
+    if (s_world) {
+        heading = LivingWind::HeadingDegrees();
+        if (PlayerPosition(&s_player)) {
+            // Each blade takes the wind of its own place: the grid's samples (StrengthAt: steady wind, gusts, roofs, lee)
+            // where the player is near, the slider's sway times two for the whole grid. Beyond the grid's edge the last
+            // sample holds. shortcut: sampled at the player's height, not the ground's.
+            s_gridOrigin[0] = std::floor(s_player.x / kGridSpacing) * kGridSpacing - 0.5f * (kGrid - 1) * kGridSpacing;
+            s_gridOrigin[1] = std::floor(s_player.y / kGridSpacing) * kGridSpacing - 0.5f * (kGrid - 1) * kGridSpacing;
+            for (int b = 0; b < kGrid; b++) {
+                for (int a = 0; a < kGrid; a++) {
+                    const float pos[3] = { s_gridOrigin[0] + a * kGridSpacing, s_gridOrigin[1] + b * kGridSpacing, s_player.z };
+                    float* sample = s_grid + 4 * (b * kGrid + a);
+                    sample[0] = LivingWind::StrengthAt(pos);
+                    sample[1] = sample[2] = sample[3] = 0.0f;
+                }
+            }
+            s_gridOn = true;
+            strength *= 2.0f;
+        } else {
+            strength *= 2.0f * LivingWind::Strength();
+        }
+    }
 
     float a1 = static_cast<float>(heading * (kTwoPi / 360.0));
     float a2 = static_cast<float>((heading + kCrossAngle) * (kTwoPi / 360.0));
@@ -211,6 +230,20 @@ void HD::GrassWindPrepare() {
     s_radiusValue = s_radius ? Clamp(s_radius->m_floatValue, 0.1f, 20.0f) : 2.0f;
     s_havePlayer = react && PlayerPosition(&s_player);
     s_push = s_havePlayer ? kPushCentre : 0.0f;
+    s_actorCount = 0;
+    if (s_havePlayer) {
+        CGCamera* camera = CGWorldFrame::GetActiveCamera();
+        CGObject_C* self = camera ? ClntObjMgrObjectPtr(camera->m_targetGUID, TYPE_OBJECT, __FILE__, __LINE__) : nullptr;
+        float radius = s_radiusValue;
+        if (self && (self->m_obj->m_type & TYPE_UNIT) && static_cast<CGUnit_C*>(self)->IsMounted()) {
+            radius *= s_mountedScale ? Clamp(s_mountedScale->m_floatValue, 1.0f, 5.0f) : 2.0f;
+        }
+        s_actors[0] = Actor{ s_player, radius, 0.0f };
+        s_actorCount = 1;
+        if (!s_reactUnits || s_reactUnits->m_intValue != 0) {
+            ClntObjMgrEnumVisibleObjects(CollectUnit, self);
+        }
+    }
     s_on = (strength > 0.0f || s_push > 0.0f) ? 1.0f : 0.0f;
 }
 
@@ -225,6 +258,40 @@ void HD::GrassWindConstants(float chunkOffsetX, float chunkOffsetY, float chunkO
     // to chunk (exact same field as k . world position)
     float phase1 = static_cast<float>(std::fmod(ox * s_dir1[0] + oy * s_dir1[1] + s_phase1, kTwoPi));
     float phase2 = static_cast<float>(std::fmod(ox * s_dir2[0] + oy * s_dir2[1] + s_phase2, kTwoPi));
+    if (s_world) {
+        // The world wind turns all the time: measured from the map's origin a tenth of a degree would move every wave,
+        // so its waves are laid out in its wind frame, which turns about the player (the same field the shader extends
+        // with k . position in the chunk, since the frame is the world turned to the heading).
+        float u, v;
+        LivingWind::WindFrame(static_cast<float>(ox), static_cast<float>(oy), u, v);
+        const double cross = kCrossAngle * (kTwoPi / 360.0);
+        phase1 = static_cast<float>(std::fmod(u * (kTwoPi / kWavelength) + s_phase1, kTwoPi));
+        phase2 = static_cast<float>(std::fmod((u * std::cos(cross) + v * std::sin(cross)) * (kTwoPi / kCrossWavelength) + s_phase2, kTwoPi));
+    }
+
+    // CoA64: Mado's shader has no grid or batch rows; the world wind's strength at the chunk centre scales its waves.
+    float place = 1.0f;
+    if (s_gridOn) {
+        const float gx = Clamp((static_cast<float>(ox) + 16.67f - s_gridOrigin[0]) / kGridSpacing, 0.0f, kGrid - 1.001f);
+        const float gy = Clamp((static_cast<float>(oy) + 16.67f - s_gridOrigin[1]) / kGridSpacing, 0.0f, kGrid - 1.001f);
+        const int ix = static_cast<int>(gx), iy = static_cast<int>(gy);
+        const float fx = gx - ix, fy = gy - iy;
+        const float* g = s_grid;
+        const float a0 = g[4 * (iy * kGrid + ix)] + (g[4 * (iy * kGrid + ix + 1)] - g[4 * (iy * kGrid + ix)]) * fx;
+        const float a1 = g[4 * ((iy + 1) * kGrid + ix)] + (g[4 * ((iy + 1) * kGrid + ix + 1)] - g[4 * ((iy + 1) * kGrid + ix)]) * fx;
+        place = a0 + (a1 - a0) * fy;
+    }
+    // CoA64: one parting centre per chunk (Mado's c54): the unit nearest the chunk, the player first on a tie.
+    int nearest = -1;
+    float best = 1.0e30f;
+    for (int a = 0; a < s_actorCount; a++) {
+        const float dx = std::max(0.0f, std::max(static_cast<float>(ox) - s_actors[a].pos.x, s_actors[a].pos.x - static_cast<float>(ox) - 33.34f));
+        const float dy = std::max(0.0f, std::max(static_cast<float>(oy) - s_actors[a].pos.y, s_actors[a].pos.y - static_cast<float>(oy) - 33.34f));
+        const float d = dx * dx + dy * dy - s_actors[a].radius * s_actors[a].radius;
+        if (d < best) { best = d; nearest = a; }
+    }
+    const bool parting = s_havePlayer && nearest >= 0;
+    const float radius = parting ? s_actors[nearest].radius : s_radiusValue;
 
     float* c = out;
     // c53: xy = chunk corner wrapped to 64 yards (per-blade random seed only), z unused, w = wave 1 phase here
@@ -233,23 +300,23 @@ void HD::GrassWindConstants(float chunkOffsetX, float chunkOffsetY, float chunkO
     c[2] = 0.0f;
     c[3] = phase1;
     // c54: xyz = player relative to the chunk corner, w = lean at the player (0 = no parting)
-    c[4] = s_havePlayer ? static_cast<float>(s_player.x - ox) : 0.0f;
-    c[5] = s_havePlayer ? static_cast<float>(s_player.y - oy) : 0.0f;
-    c[6] = s_havePlayer ? static_cast<float>(s_player.z - oz) : 0.0f;
-    c[7] = s_push;
+    c[4] = parting ? static_cast<float>(s_actors[nearest].pos.x - ox) : 0.0f;
+    c[5] = parting ? static_cast<float>(s_actors[nearest].pos.y - oy) : 0.0f;
+    c[6] = parting ? static_cast<float>(s_actors[nearest].pos.z - oz) : 0.0f;
+    c[7] = parting ? s_push : 0.0f;
     // c55: x = 1 / radius, y = radius, z = 1 / cone height, w = min height
-    c[8] = 1.0f / s_radiusValue;
-    c[9] = s_radiusValue;
+    c[8] = 1.0f / radius;
+    c[9] = radius;
     c[10] = 1.0f / kConeHeight;
     c[11] = kMinHeight;
     // c56: wave 1: xy = direction * amplitude, zw = direction * 2 pi / wavelength
-    c[12] = s_amp1[0];
-    c[13] = s_amp1[1];
+    c[12] = s_amp1[0] * place;
+    c[13] = s_amp1[1] * place;
     c[14] = s_dir1[0];
     c[15] = s_dir1[1];
     // c57: wave 2, same
-    c[16] = s_amp2[0];
-    c[17] = s_amp2[1];
+    c[16] = s_amp2[0] * place;
+    c[17] = s_amp2[1] * place;
     c[18] = s_dir2[0];
     c[19] = s_dir2[1];
     // c58: x = anchor, y = 1 / (1 - anchor), z = variance, w = distance fade per yard
@@ -262,4 +329,46 @@ void HD::GrassWindConstants(float chunkOffsetX, float chunkOffsetY, float chunkO
     c[25] = kJitter;
     c[26] = kLean;
     c[27] = s_on;
+}
+
+uint16_t HD::GrassWindClassOf(uint32_t doodadId, bool modelMapped, float modelRootV, float modelTipV) {
+    if (!s_classesLoaded) LoadClasses();
+    auto it = s_classOf.find(doodadId);
+    // A mapping from the model's geometry that is not the default one, where the table leaves root and tip unset: a class
+    // of its own (a copy of the row's, or a plain one), so the batch of this plant bends from its own V range.
+    const bool usable = modelMapped && std::fabs(modelTipV - modelRootV) > 0.01f && (std::fabs(modelRootV - 1.0f) > 0.03f || std::fabs(modelTipV) > 0.03f);
+    if (!usable || s_classes.size() >= 0xFFFE) return it == s_classOf.end() ? 0 : it->second;
+    WindClass k = it == s_classOf.end() ? WindClass{ 0, 0.0f, -1.0f, -1.0f } : s_classes[it->second - 1];
+    if (k.rootV >= 0.0f && k.tipV >= 0.0f) return it->second;  // the table says it
+    k.rootV = modelRootV;
+    k.tipV = modelTipV;
+    s_classes.push_back(k);
+    return static_cast<uint16_t>(s_classes.size());
+}
+
+void HD::GrassWindBatchConstants(uint16_t windClass, const float* chunk, float* out) {
+    // The bend from V: none at `root`, full at the tip. The default is the donor's: the foot at V 1, the tip at V 0, the
+    // bottom kAnchor of the blade never moving.
+    float wind = 1.0f, push = 1.0f, foot = 1.0f, tip = 0.0f;
+    if (windClass && windClass <= s_classes.size()) {
+        const WindClass& k = s_classes[windClass - 1];
+        const float stiff = Clamp(k.stiffness, 0.0f, 1.0f);
+        wind = (k.flags & 0x1) ? 0.0f : 1.0f - stiff;
+        push = (k.flags & 0x2) ? 0.0f : 1.0f - stiff;
+        if (k.rootV >= 0.0f && k.tipV >= 0.0f && k.rootV != k.tipV) {
+            foot = k.rootV;
+            tip = k.tipV;
+        }
+        if (k.flags & 0x10) std::swap(foot, tip);
+    }
+    const float root = foot + kAnchor * (tip - foot);
+    // CoA64: c54..c58 of the chunk, rewritten for this plant. Mado's blade is (1 - V - x) * y, the class's (V - root) / (tip - root).
+    for (int i = 0; i < 20; i++) out[i] = chunk[4 + i];
+    out[3] *= push;
+    out[8] *= wind;
+    out[9] *= wind;
+    out[12] *= wind;
+    out[13] *= wind;
+    out[16] = 1.0f - root;
+    out[17] = -1.0f / (tip - root);
 }
