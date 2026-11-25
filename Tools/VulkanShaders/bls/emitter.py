@@ -48,6 +48,10 @@ VCONST_SMALL, VCONST_LARGE, VCONST_XL = 64, 512, 1024
 # Mado's wxl backend (CoA64 Azeroth Remastered): p[16], classes 64/256/1000, pixel c13+ read from v[64 + (N - 13)].
 MADO = False
 MADO_PIXEL_BASE, MADO_PIXEL_FIRST = 64, 13
+# CoA HD M2 rows c224..c246 (shadow matrices, 4 extra lamps) are filled only by LuxVelum's D3D9 proxy; on wxl
+# they hold bones or other draws' rows, so they read as neutral literals (no lamp, no shadow).
+MADO_NEUTRAL_VS = dict([(r, 'vec4(0.0)') for r in range(224, 240)] + [(r, 'vec4(1.0e4, 1.0e4, 1.0e4, 1.0)') for r in range(240, 244)]
+                       + [(244, 'vec4(1.0)'), (245, 'vec4(0.0)'), (246, 'vec4(0.0)')])
 
 
 def use_mado_layout():
@@ -116,6 +120,7 @@ class Emitter(object):
         self.cmax = -1
         self.pext_used = False
         self.pixel_high = False
+        self.neutralized = False
         self.flags = set()
         self.helpers = set()
         self.body = []
@@ -151,6 +156,9 @@ class Emitter(object):
             return 'c%d' % o.index
         self.cmax = max(self.cmax, o.index)
         if self.vs:
+            if MADO and o.index in MADO_NEUTRAL_VS:
+                self.neutralized = True
+                return MADO_NEUTRAL_VS[o.index]
             if o.index >= VCONST_XL:
                 raise Refused('vertex constant c%d beyond the %d-row window' % (o.index, VCONST_XL))
             return 'regs.v[%d]' % o.index

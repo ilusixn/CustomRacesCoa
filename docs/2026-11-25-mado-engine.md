@@ -99,3 +99,11 @@ Open:
 - NVIDIA frame generation (DLSS-G, in the SDK as `nvngx_dlssg`): FSR 3.1 frame generation runs on NVIDIA cards meanwhile.
 - CoA-only shaders (retail races) have stock lighting, not Mado's lamp terms.
 - The unit outline edge pass of the old backend: no CoA64 code uses it (only the Esteria reference tree), nothing to port.
+
+## CoA HD M2 rows c224..c246 (2026-11-25)
+
+The CoA HD vertex shaders (patch-ZXE-HD, e.g. Diffuse_T1) read shadow matrices at c224..c235 and four extra
+lamps at c236..c246 (colours 236..239, positions 240..243, attenuation 244..246). Only LuxVelum's D3D9 proxy
+fills the lamp rows; on Mado's wxl backend those rows hold bone palettes (75-bone models reach c255) or other
+draws' rows, which tinted models and trees in one camera-dependent colour. In Mado mode the translator now reads
+these rows as neutral literals (no extra lamp, no shadow term from them).
