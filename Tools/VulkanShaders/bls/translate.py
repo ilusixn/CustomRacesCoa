@@ -19,8 +19,21 @@ import sys
 import tempfile
 
 from . import archive
+from . import emitter
 from .emitter import (Emitter, Refused, companion_module, companion_block, manifest_block, FOG_ROW,
-                      PCONST, VCONST_SMALL)
+                      VCONST_SMALL)
+
+# Mado's set (Azeroth Remastered, CoA64): its manifest.txt is fixed (the overlays hash it), ours go beside it.
+MADO_EXTRA = 'manifest-coa.txt'
+
+
+def is_mado_set(folder):
+    path = os.path.join(folder, 'manifest.txt')
+    if not os.path.isfile(path):
+        return os.path.basename(os.path.normpath(folder)).lower() == 'translated'
+    with open(path, encoding='utf-8') as f:
+        head = f.read(4096)
+    return 'wxl-vulkan-api' in head or 'pconst=16' in head
 
 
 def compile_glsl(glslang, glsl_path, spv_path, stage):
@@ -83,11 +96,15 @@ def main(argv):
 
     only = set(args.names.split(',')) if args.names else None
     known = set()
+    mado = bool(args.merge_into) and is_mado_set(args.merge_into)
+    if mado:
+        emitter.use_mado_layout()
     if args.merge_into:
-        mpath = os.path.join(args.merge_into, 'manifest.txt')
-        if os.path.isfile(mpath):
-            with open(mpath, encoding='utf-8') as f:
-                known = {l.split()[1] for l in f if l.startswith('record ') and len(l.split()) > 1}
+        for name in ('manifest.txt', MADO_EXTRA) if mado else ('manifest.txt',):
+            mpath = os.path.join(args.merge_into, name)
+            if os.path.isfile(mpath):
+                with open(mpath, encoding='utf-8') as f:
+                    known |= {l.split()[1] for l in f if l.startswith('record ') and len(l.split()) > 1}
         args.out = None
     out = args.out
     scratch = None
@@ -247,7 +264,7 @@ def main(argv):
     if write_tree:
         print('wrote %s' % out)
     elif args.merge_into and blocks:
-        merge(out, args.merge_into, blocks, index_lines)
+        merge(out, args.merge_into, blocks, index_lines, MADO_EXTRA if mado else 'manifest.txt')
         print('merged %d modules into %s' % (len(blocks), args.merge_into))
     if scratch:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -255,7 +272,7 @@ def main(argv):
     return 1 if failed else 0
 
 
-def merge(src, dest, blocks, index_lines):
+def merge(src, dest, blocks, index_lines, manifest='manifest.txt'):
     """Copies the new modules into an installed set and appends their blocks; the manifest last, so a
     broken run leaves the old manifest."""
     for b in blocks:
@@ -264,7 +281,7 @@ def merge(src, dest, blocks, index_lines):
             if len(t) > 4 and t[0] == 'record':
                 os.makedirs(os.path.join(dest, t[2]), exist_ok=True)
                 shutil.copyfile(os.path.join(src, t[4]), os.path.join(dest, t[4]))
-    mpath = os.path.join(dest, 'manifest.txt')
+    mpath = os.path.join(dest, manifest)
     old = ''
     if os.path.isfile(mpath):
         with open(mpath, encoding='utf-8') as f:
@@ -274,7 +291,8 @@ def merge(src, dest, blocks, index_lines):
     with open(mpath + '.new', 'w', encoding='utf-8', newline='\n') as f:
         f.write(old.rstrip('\n') + '\n\n' + '\n\n'.join(blocks) + '\n')
     os.replace(mpath + '.new', mpath)
-    with open(os.path.join(dest, 'index.txt'), 'a', encoding='utf-8', newline='\n') as f:
+    index = 'index-coa.txt' if manifest == MADO_EXTRA else 'index.txt'
+    with open(os.path.join(dest, index), 'a', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(sorted(index_lines)) + '\n')
 
 

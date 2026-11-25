@@ -65,3 +65,14 @@ Still to do:
 - Register file: wxl reads 256 vertex rows (`gx::kVsConstRegisters`), CGxDevice keeps 1024 for retail races.
 - DLSS: Mado ships `DLSS/nvngx_dlss.dll` (upscaling); our build has `WOWDECOMP_DLSS` off for want of the SDK. DLSS frame
   generation would need Streamline; FSR 3.1 frame generation already runs on NVIDIA cards.
+
+## Done 2026-11-25 (evening)
+
+- Retail class: `vconst=1000` in the manifest, a 16272-byte slice (under the guaranteed 16 KiB uniform range), the
+  register file at CGxDevice's 1024 rows. The record thread mirrors rows below 256 only; draws of the retail class
+  record directly. 64/256-row draws cap their high rows at their class, so a retail palette elsewhere does not push
+  them off the record thread.
+- `manifest-coa.txt` beside Mado's manifest: the device adds its records (Mado's md5s win).
+- Translator: Mado layout on `--merge-into` of his set (see Tools/VulkanShaders/README.md). Checked against his
+  modules: same decorations apart from `p[16]`. AFK translates into every set (AFK-Realm, not yet released).
+- Open: CoA-only records miss Mado's HD lamp/sun terms (his translator injects them; records keep stock lighting).

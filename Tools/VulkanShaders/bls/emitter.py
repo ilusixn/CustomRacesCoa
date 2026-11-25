@@ -45,6 +45,14 @@ PCONST = 20
 # so a record that does not use them keeps the old layout. The device fills it only for records with `pext=`.
 PEXT = 96
 VCONST_SMALL, VCONST_LARGE, VCONST_XL = 64, 512, 1024
+# Mado's wxl backend (CoA64 Azeroth Remastered): p[16], classes 64/256/1000, pixel c13+ read from v[64 + (N - 13)].
+MADO = False
+MADO_PIXEL_BASE, MADO_PIXEL_FIRST = 64, 13
+
+
+def use_mado_layout():
+    global MADO, PCONST, VCONST_LARGE, VCONST_XL
+    MADO, PCONST, VCONST_LARGE, VCONST_XL = True, 16, 256, 1000
 
 # vs_2_0 fixed-function output registers -> semantic
 VS2_OUT = {'oPos': 'position0', 'oD0': 'color0', 'oD1': 'color1', 'oFog': 'fog0', 'oPts': 'psize0'}
@@ -107,6 +115,7 @@ class Emitter(object):
         self.relative = False
         self.cmax = -1
         self.pext_used = False
+        self.pixel_high = False
         self.flags = set()
         self.helpers = set()
         self.body = []
@@ -145,6 +154,12 @@ class Emitter(object):
             if o.index >= VCONST_XL:
                 raise Refused('vertex constant c%d beyond the %d-row window' % (o.index, VCONST_XL))
             return 'regs.v[%d]' % o.index
+        if MADO and o.index >= MADO_PIXEL_FIRST:
+            row = MADO_PIXEL_BASE + o.index - MADO_PIXEL_FIRST
+            if row >= VCONST_LARGE:
+                raise Refused('pixel constant c%d beyond the 256-row window' % o.index)
+            self.pixel_high = True
+            return 'regs.v[%d]' % row
         if o.index >= PCONST:
             if o.index >= PCONST + PEXT:
                 raise Refused('pixel constant c%d beyond the extended window' % o.index)
@@ -611,12 +626,14 @@ class Emitter(object):
                 raise Refused('no position output')
             # Indexed reads are skinning palettes: Retail bodies run past row 512 (246 bones x 3 rows from c31).
             self.vconst = VCONST_XL if self.relative else VCONST_LARGE if self.cmax >= VCONST_SMALL else VCONST_SMALL
+            if MADO and not self.relative and self.cmax >= VCONST_LARGE:
+                self.vconst = VCONST_XL
         else:
             self.reads = []
             for nm, s in self.inputs.items():
                 if s not in self.reads:
                     self.reads.append(s)
-            self.vconst = VCONST_SMALL
+            self.vconst = VCONST_LARGE if self.pixel_high else VCONST_SMALL
         return self.text()
 
     def text(self):

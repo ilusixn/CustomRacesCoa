@@ -75,3 +75,10 @@ and retry.
 
 **`shaders\effects\*.wfx`**: plain text, the statement of which vertex shader is paired with which pixel
 shader, with the fixed-function fallback.
+
+## Azeroth Remastered (Mado's engine)
+
+`--merge-into` on Mado's `Vulkan/shaders/translated` (its manifest says `wxl-vulkan-api` or `pconst=16`) switches to his
+layout: `p[16]`, vertex classes 64, 256 and 1000 (indexed palettes; the device's retail class), and pixel constants c13
+and up read from `v[64 + (N - 13)]` with the record filed as `vconst=256`. The records go to `manifest-coa.txt` and
+`index-coa.txt`; his `manifest.txt` stays untouched, since his overlays pin its SHA-256.
