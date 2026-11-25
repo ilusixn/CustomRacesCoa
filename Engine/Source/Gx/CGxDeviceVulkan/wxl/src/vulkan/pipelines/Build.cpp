@@ -22,6 +22,8 @@
 #include "native/Present.hpp"
 #endif
 
+void HdGpuSceneDevNoTwin();   // CoA64: vulkan/GpuFixed.cpp
+
 namespace wxlvk::vk::pipelines::detail
 {
     /// "translated/<path>", or with ".gbuf" before its ".spv" for a G-buffer variant: the names follow
@@ -258,6 +260,7 @@ namespace wxlvk::vk::pipelines::detail
             if (!fromModules || !vr || !bones || windVar || moving || n < 4 || n + 6 >= sizeof vertPath)
             {
                 why = "a scene GPU-driven draw (voie B2) on a module without a .gpus twin";
+                if (!windVar && !moving) HdGpuSceneDevNoTwin();
                 return false;
             }
             std::strcpy(vertPath + n - 4, k.bones & 1024u ? ".gpul.spv" : ".gpus.spv");

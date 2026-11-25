@@ -6,7 +6,6 @@
 #include "vulkan/DeviceCaps.hpp"
 #include "vulkan/Loader.hpp"
 #include "vulkan/Manifest.hpp"
-#include "shaders/Translated.hpp"
 #include "vulkan/Memory.hpp"
 #include "vulkan/Pipelines.hpp"
 #include "draw/Cmd.hpp"
@@ -28,6 +27,7 @@ namespace HD::Fsr::Rigid { bool Active(); }
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -614,9 +614,19 @@ bool HdGpuFixedDevArmCpu(const HdGpuFixedCpuSpan& span)
 
 // --- Claude B2: the main scene's groups (HdGpuScene.cpp) ----------------------------------------------------------------
 
+// CoA64: set by a scene draw whose module has no .gpus twin (CoA's own M2 shaders); the doodads go back to the plain path.
+static std::atomic<bool> s_sceneNoTwin{false};
+
+void HdGpuSceneDevNoTwin()
+{
+    if (!s_sceneNoTwin.exchange(true))
+        wxl::ScriptMgr::Log(WXL_LOG_WARN, "vulkan: voie B2: a scene draw's module has no .gpus twin (a CoA shader); off");
+}
+
 bool HdGpuSceneDevReady()
 {
     namespace manifest = wxlvk::vk::manifest;
+    if (s_sceneNoTwin.load(std::memory_order_relaxed)) return false;
     static int ready = -1;
     if (ready >= 0) return ready == 1;
     if (!context::Get() || !manifest::Loaded()) return false;   // asked again later
@@ -639,13 +649,6 @@ bool HdGpuSceneDevReady()
             char name[64];
             std::snprintf(name, sizeof name, "%s:%u", family, perm);
             const manifest::Record* r = manifest::ByName(name, manifest::Kind::Vertex);
-            // CoA64: a CoA module answering this name (manifest-coa.txt) has no .gpus twin, so its groups would vanish.
-            const manifest::Record* live = wxlvk::shaders::translated::Resolve(name, false);
-            if (live && live != r)
-            {
-                wxl::ScriptMgr::Log(WXL_LOG_WARN, "vulkan: voie B2: %s is a CoA module without GPU twins; off", name);
-                return false;
-            }
             if (!r || r->vconst != wxlvk::draw::Cmd::kVertexRegsHigh || r->bones[0] == '\0') continue;
             const size_t n = std::strlen(r->bones);
             if (n < 10 || std::strcmp(r->bones + n - 10, ".bones.spv") != 0) return false;
