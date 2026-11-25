@@ -216,6 +216,8 @@ if(WOWDECOMP_FSR)
     foreach(FSR_PRODUCER_TARGET Model2 WorldClient Object Ui)
         target_compile_definitions(${FSR_PRODUCER_TARGET} PRIVATE WOWDECOMP_FSR=1)
     endforeach()
+    # CoA64: the signed runtime DLLs are not in the source; players get them with Mado's data (AFK Realm).
+    if(EXISTS "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll")
     foreach(RUNTIME_TARGET Wow WowClient)
     if(TARGET ${RUNTIME_TARGET})
         add_custom_command(TARGET ${RUNTIME_TARGET} POST_BUILD
@@ -227,6 +229,7 @@ if(WOWDECOMP_FSR)
                 "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/FSR")
     endif()
     endforeach()
+    endif()
 endif()
 
 # Claude 2026-11-02: NVIDIA DLSS Super Resolution (SDK 310.9.16), in the FSR pass's place. Needs WOWDECOMP_FSR.
