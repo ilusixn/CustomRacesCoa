@@ -103,14 +103,14 @@ add_custom_target(WaystoneVersion
 include_directories(${CMAKE_BINARY_DIR}/generated)
 
 # HD: Vulkan backend (gxApi vulkan). Off by default: D3D9 stays the default device either way.
-option(WOWDECOMP_VULKAN "Build the Vulkan graphics backend (gxApi vulkan)" OFF)
+option(WOWDECOMP_VULKAN "Build the Vulkan graphics backend (gxApi vulkan)" ON)
 if (WOWDECOMP_VULKAN)
     add_compile_definitions(WOWDECOMP_VULKAN=1)
 endif ()
 
 # HD 2026-11-02, kit commun R1 lot L0: Lumenveil R2 (hd/lumen) compiled and started, every hdLv* case OFF.
 # OFF: hd/lumen is left out of the GxVulkan glob, exactly the previous build.
-option(WOWDECOMP_LUMEN "Compile Lumenveil R2 (hd/lumen), all effects OFF by default (requires WOWDECOMP_VULKAN)" OFF)
+option(WOWDECOMP_LUMEN "Compile Lumenveil R2 (hd/lumen), all effects OFF by default (requires WOWDECOMP_VULKAN)" ON)
 # HD 2026-11-02 lot G1: with it, the Seyris wind model (hd/seyris) and its use by the grass wind (WorldClient,
 # hdSxWind, OFF by default). The WorldClient define is set at the end of this file, once that target exists.
 
@@ -195,7 +195,7 @@ foreach (target Wow WowClient MapViewer M2Viewer GxTest MpqTest BlpTest DbcTest 
 endforeach ()
 
 # FSR integration kit: compiling these helpers does not enable incomplete render/WSI plumbing.
-option(WOWDECOMP_FSR "Compile the optional AMD FSR Vulkan integration helpers and CVars" OFF)
+option(WOWDECOMP_FSR "Compile the optional AMD FSR Vulkan integration helpers and CVars" ON)
 if(WOWDECOMP_FSR)
     if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT TARGET GxVulkan)
         message(FATAL_ERROR "FSR kit requires Windows x64 and WOWDECOMP_VULKAN=ON")
@@ -207,16 +207,17 @@ if(WOWDECOMP_FSR)
     foreach(FSR_PRODUCER_TARGET Model2 WorldClient Object Ui)
         target_compile_definitions(${FSR_PRODUCER_TARGET} PRIVATE WOWDECOMP_FSR=1)
     endforeach()
-    if(TARGET WowClient)
-        add_custom_target(WaystoneFsrRuntime
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WowClient>/FSR"
+    foreach(RUNTIME_TARGET Wow WowClient)
+    if(TARGET ${RUNTIME_TARGET})
+        add_custom_command(TARGET ${RUNTIME_TARGET} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/FSR"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll"
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll"
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_framegeneration_vk.dll"
-                "$<TARGET_FILE_DIR:WowClient>/FSR")
-        add_dependencies(WaystoneFsrRuntime WowClient)
+                "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/FSR")
     endif()
+    endforeach()
 endif()
 
 # HD 2026-11-02: NVIDIA DLSS Super Resolution (SDK 310.9.16 copied into ThirdParty/DLSS), in the FSR pass's place
@@ -240,14 +241,15 @@ if(WOWDECOMP_DLSS)
     target_include_directories(GxVulkan PRIVATE "${WOWDECOMP_DLSS_DIR}/include")
     # /MD release library (the build's CMAKE_CXX_FLAGS_RELEASE is /MD); NGX loads Vulkan itself, no vulkan-1.lib.
     target_link_libraries(Gx PUBLIC "${WOWDECOMP_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
-    if(TARGET WowClient)
-        add_custom_target(WaystoneDlssRuntime
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WowClient>/DLSS"
+    foreach(RUNTIME_TARGET Wow WowClient)
+    if(TARGET ${RUNTIME_TARGET})
+        add_custom_command(TARGET ${RUNTIME_TARGET} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/DLSS"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${WOWDECOMP_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
-                "$<TARGET_FILE_DIR:WowClient>/DLSS")
-        add_dependencies(WaystoneDlssRuntime WowClient)
+                "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/DLSS")
     endif()
+    endforeach()
 endif()
 
 # HD 2026-11-02, kit commun R1 lot G1: the grass wind (WorldClient/HD/HdGrassWind.cpp) may read the Seyris wind

@@ -4,9 +4,8 @@ if (NOT WIN32)
     list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/CGxDevice(D3d|D3d9Ex|D3d11|OpenGL)/")
 endif ()
 
-# HD: the Vulkan backend (CGxDeviceVulkan/, with the wxl-vulkan-api port under wxl/) is never part of
-# the Gx glob: it needs C++20 and its own include paths, so it is the GxVulkan object library below,
-# built only with -DWOWDECOMP_VULKAN=ON.
+# The Vulkan backend (CGxDeviceVulkan/, Mado's wxl port) is the GxVulkan object library below: C++20 and its own
+# include paths (docs/2026-11-25-mado-engine.md).
 list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/CGxDeviceVulkan/")
 
 add_library(Gx STATIC
@@ -59,17 +58,16 @@ target_link_libraries(Gx
 )
 
 if (WIN32)
-    add_subdirectory(CGxDeviceVulkan)
-
     target_link_libraries(Gx
         PRIVATE
             nvapi
             opengl32.lib
-        PUBLIC
-            GxVulkan
     )
 endif ()
 
 if (WOWDECOMP_RETAIL_ASSETS)
     target_compile_definitions(Gx PRIVATE WOWDECOMP_RETAIL_ASSETS=1)
+    if (TARGET GxVulkan)
+        target_compile_definitions(GxVulkan PRIVATE WOWDECOMP_RETAIL_ASSETS=1)
+    endif ()
 endif ()
