@@ -218,16 +218,21 @@ if(WOWDECOMP_FSR)
     endforeach()
     # CoA64: the signed runtime DLLs are not in the source; players get them with Mado's data (AFK Realm).
     if(EXISTS "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll")
-    # CoA64: Wow is made in WoW/Source, so a POST_BUILD step cannot attach here; Wow depends on a copy target instead.
+    # CoA64: Wow is made in WoW/Source, so a POST_BUILD step cannot attach here; Wow depends on a copy target into its
+    # output folder (a path, not $<TARGET_FILE_DIR>, which would make the copy depend on Wow).
     foreach(RUNTIME_TARGET Wow WowClient)
     if(TARGET ${RUNTIME_TARGET})
+        get_target_property(RUNTIME_DIR ${RUNTIME_TARGET} RUNTIME_OUTPUT_DIRECTORY)
+        if(NOT RUNTIME_DIR)
+            set(RUNTIME_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        endif()
         add_custom_target(${RUNTIME_TARGET}FsrRuntime
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/FSR"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${RUNTIME_DIR}/FSR"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll"
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll"
                 "${CMAKE_SOURCE_DIR}/ThirdParty/FidelityFX/signedbin/amd_fidelityfx_framegeneration_vk.dll"
-                "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/FSR")
+                "${RUNTIME_DIR}/FSR")
         add_dependencies(${RUNTIME_TARGET} ${RUNTIME_TARGET}FsrRuntime)
     endif()
     endforeach()
@@ -282,11 +287,15 @@ if(WOWDECOMP_DLSS)
     target_link_libraries(Gx PUBLIC "${WOWDECOMP_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
     foreach(RUNTIME_TARGET Wow WowClient)
     if(TARGET ${RUNTIME_TARGET})
+        get_target_property(RUNTIME_DIR ${RUNTIME_TARGET} RUNTIME_OUTPUT_DIRECTORY)
+        if(NOT RUNTIME_DIR)
+            set(RUNTIME_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+        endif()
         add_custom_target(${RUNTIME_TARGET}DlssRuntime
-            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/DLSS"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${RUNTIME_DIR}/DLSS"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${WOWDECOMP_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll"
-                "$<TARGET_FILE_DIR:${RUNTIME_TARGET}>/DLSS")
+                "${RUNTIME_DIR}/DLSS")
         add_dependencies(${RUNTIME_TARGET} ${RUNTIME_TARGET}DlssRuntime)
     endif()
     endforeach()
