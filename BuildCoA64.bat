@@ -27,7 +27,7 @@ cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -S "%ROOT%" -B "%BUILD%"
 if errorlevel 1 goto :fail
 
 :build
-cmake --build "%BUILD%" --target Wow XvidDecoder
+cmake --build "%BUILD%" --target Wow XvidDecoder -- -k 0
 if errorlevel 1 goto :fail
 
 rem DXVK's x64 d3d9.dll (ThirdParty/dxvk): only when configure set up the target (WOWDECOMP_BUILD_DXVK and the tools).
