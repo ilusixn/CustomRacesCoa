@@ -4,6 +4,7 @@
 #include "Engine/Source/Gx/CGxLight.h"
 #include "Engine/Source/Gx/Lumenveil.h"
 #include "Engine/Source/Storm/H/storm.h"
+#include "WoW/Source/WorldClient/HD/HdCataWater.h" // Claude B3
 
 namespace
 {
@@ -152,6 +153,7 @@ void Liquid::CRenderer::Flush(const C3Vector& cameraPos, uint32_t pass) {
         instance->m_queued = 0;
     }
 
+    HD::CataWaterFlush(); // Claude B3: the grouped water still waiting
     instances.Clear();
 
     for (uint32_t i = 0; i < 4; i++) {
