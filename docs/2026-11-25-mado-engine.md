@@ -37,3 +37,17 @@ Branch `mado-engine`. Madominator gave Chris permission to use his Azeroth Remas
 - Retail models (CoA Custom races) need vertex rows beyond 256 (Esteria: 512/1024); Mado's backend knows 64 and 256.
 - Without his translator the CoA client's own shaders (CoA Custom, HD pack, retail races) cannot be translated for
   this backend. Asked Chris to ask Mado for it.
+
+## 2026-11-25 evening: Nov 24 (BRUME1) source
+
+Mado sent the BRUME1 source (no translator in it). `mado-engine` now carries it: backend, HD layer, FidelityFX, lamp
+table and the 51 game files he changed since Nov 3 (three-way merge ours / Nov 3 / Nov 24). Kept CoA64: ambientShade and
+skybox override (DayNight, Lights), overrideDayProgress, LuxVelum water hooks, entity culling, the snow cover. On D3D9
+(stock, Lumenveil, LuxVelum) the AR light tables, the real-height sun shadows and the HD materials stay off.
+
+Still to do:
+1. Retail rows: Mado's backend knows vconst 64/256; CoA Custom's retail races need 512/1024 (Esteria backend did).
+2. Translator: teach Tools/VulkanShaders Mado's manifest and module interface (`wxl/src/vulkan/Manifest.hpp`,
+   pipelines layout), so AFK and the launcher translate the CoA client's shaders into `Vulkan/shaders/translated`
+   on top of Mado's shipped set (his HD blobs come only with his release ZIP).
+3. Unit outline edge pass, Visuals pack 3 = Vulkan, WaystoneHD settings add-on, FSR/DLSS runtime DLLs in the voices ZIP.
