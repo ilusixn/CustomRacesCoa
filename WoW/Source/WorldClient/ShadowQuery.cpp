@@ -2,10 +2,15 @@
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "CoA/Source/Modules/Graphics.h"
 #include "WoW/Source/WorldClient/WorldConstants.h"
+#ifdef WOWDECOMP_VULKAN
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/HdVulkanShadowHooks.h"
+#endif
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include <cmath>
+#include <algorithm> // HD: hdShadowBillboard
+#include <vector> // HD: hdShadowBillboard
 #include "Engine/Source/Model2/M2Light.h"
 #include "Engine/Source/ShaderEffect/ShadowCache.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
@@ -36,6 +41,7 @@
 #include "WoW/Source/WorldClient/MapObjDef.h"
 #include "WoW/Source/WorldClient/MapObjGroup.h"
 #include "WoW/Source/WorldClient/CMapBaseObjLink.h"
+#include "WoW/Source/WorldClient/HD/HdTime.h"
 
 // STATIC: 0x00D25300
 uint8_t CShadowQuery::s_stamp;
@@ -116,17 +122,37 @@ void CShadowQuery::Update() {
     direction.x = direction.x * inv;
     direction.y = direction.y * inv;
     direction.z = z * inv;
+    // HD: hdShadowSunMin, with the real sun height (hdShadowSun 1): no lower than this above the horizon
+    float minElevation = HD::ShadowHeightScale() == 1.0f ? HD::ShadowMinElevation() : 0.0f;
+    if (minElevation > 0.0f) {
+        float lowest = std::sin(minElevation * 0.0174532925f);
+        if (-direction.z < lowest) {
+            float flat = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+            float keep = flat > 1e-6f ? std::sqrt(1.0f - lowest * lowest) / flat : 0.0f;
+            direction.x = direction.x * keep;
+            direction.y = direction.y * keep;
+            direction.z = -lowest;
+        }
+    }
+    CShadowCache::ConfigureSunCache(HD::ShadowHeightScale()==1.0f && HD::ShadowSunCacheFix(), HD::ShadowSunRefreshDegrees()); // HD
+    CShadowCache::ConfigureTexelSnap(HD::ShadowTexelSnap()); // HD: hdShadowTexelSnap
     CShadowCache::PreUpdate(direction);
     C3Vector viewer(0.0f, 0.0f, 0.0f);
     GetViewerPosition(&viewer);
     CShadowCache::SetDebugParams(1.0f, 0);
     CShadowCache::Update(viewer, useCullFrustum);
     CShadowCache::PostUpdate();
+#ifdef WOWDECOMP_VULKAN
+    if (HD::VulkanShadows::TakePcfReload()) {
+        CMap::InitializePCFShaders(); // HD: hdSunShadows switched PCF filtering, as the hwPCF callback does
+    }
+    HD::VulkanShadows::CaptureNativeMaps();
+#endif
 }
 
 // VERIFY: 7421bb67 manual
 // OFFSET: 0x007BAC10
-void CShadowQuery::MatrixCallback(C3Vector& center, float radius, C44Matrix& matrix, C3Vector& direction, int32_t band) {
+void CShadowQuery::MatrixCallback(C3Vector& center, float radius, C44Matrix& matrix, C3Vector& direction, int32_t band, const C3Vector& sun) {
     if (radius <= 0.0f) {
         return;
     }
@@ -140,9 +166,9 @@ void CShadowQuery::MatrixCallback(C3Vector& center, float radius, C44Matrix& mat
     C3Vector camera(0.0f, 0.0f, 0.0f);
     CGWorldFrame::GetCameraPosition(&camera);
 
-    eye.x = center.x - CShadowCache::s_sunDir.x * 2000.0f - camera.x;
-    eye.y = center.y - CShadowCache::s_sunDir.y * 2000.0f - camera.y;
-    eye.z = center.z - 2000.0f * CShadowCache::s_sunDir.z - camera.z;
+    eye.x = center.x - sun.x * 2000.0f - camera.x;
+    eye.y = center.y - sun.y * 2000.0f - camera.y;
+    eye.z = center.z - 2000.0f * sun.z - camera.z;
     target.x = center.x - camera.x;
     target.y = center.y - camera.y;
     target.z = center.z - camera.z;
@@ -184,13 +210,13 @@ void CShadowQuery::MatrixCallback(C3Vector& center, float radius, C44Matrix& mat
 
 // VERIFY: de87a831 manual
 // OFFSET: 0x007BAFD0
-void CShadowQuery::FrustumCallback(CFrustum& frustum, C44Matrix& matrix, const C3Vector& direction, CShadowCacheQueryData& data, int32_t band) {
+void CShadowQuery::FrustumCallback(CFrustum& frustum, C44Matrix& matrix, const C3Vector& direction, CShadowCacheQueryData& data, int32_t band, const C3Vector& sun) {
     C3Vector& pos = data.m_pos[band];
     float* bounds = data.m_bounds[band];
     C3Vector eye;
-    eye.x = pos.x - CShadowCache::s_sunDir.x * 2000.0f;
-    eye.y = pos.y - CShadowCache::s_sunDir.y * 2000.0f;
-    eye.z = pos.z - 2000.0f * CShadowCache::s_sunDir.z;
+    eye.x = pos.x - sun.x * 2000.0f;
+    eye.y = pos.y - sun.y * 2000.0f;
+    eye.z = pos.z - 2000.0f * sun.z;
 
     GxuXformCreateOrtho(bounds[0], bounds[1], bounds[2], bounds[3], 1.0f, 4000.0f, matrix);
 
@@ -219,6 +245,13 @@ void CShadowQuery::FrustumCallback(CFrustum& frustum, C44Matrix& matrix, const C
     if (data.m_queryFlags[band] == 8 || !g_shadowCull->m_intValue) {
         return;
     }
+#ifdef WOWDECOMP_VULKAN
+    // HD: full band with the Vulkan shadows: the camera's view no longer narrows which casters a band takes (the
+    // narrowed band changed with every camera move and the shadows on screen flickered with it)
+    if (HD::VulkanShadows::FullCasters()) {
+        return;
+    }
+#endif
 
     CFrustum clip = CWorldScene::s_clipFrustum;
     clip.Transform(view * matrix);
@@ -274,11 +307,12 @@ void CShadowQuery::AllocBuffers() {
 // VERIFY: 3e3dfd04 manual
 // OFFSET: 0x007BD200
 int32_t CShadowQuery::QueryCallback(CShadowCacheQueryData& data, uint32_t frame) {
-    // Not in the original binary: hdShadowSun's long shadows reach the view from casters outside the camera's frustum.
-    if (HD::ShadowFullCasters()) {
+#ifdef WOWDECOMP_VULKAN
+    if (HD::VulkanShadows::FullCasters()) {
         data.m_useFrustum = 0;
-        for (int32_t i = 0; i < 3; ++i) data.m_useCullFrustum[i] = 0;
+        for (int i=0; i<3; ++i) data.m_useCullFrustum[i] = 0;
     }
+#endif
     CShadowQuery::AllocBuffers();
 
     if (!++CShadowQuery::s_stamp) {
@@ -329,10 +363,214 @@ int32_t CShadowQuery::QueryCallback(CShadowCacheQueryData& data, uint32_t frame)
     return 1;
 }
 
+// HD: hdShadowBillboard. Billboarded M2 parts (the leaf cards of big trees) get their bones turned toward the
+// camera in CM2Model::Animate, and the shadow pass reused those bones, so their shadow turned with the camera.
+// During the shadow pass only, turn them toward the sun instead (1), or hide them (2, test), then put the
+// camera bones back for the normal render. 0 = original.
+namespace {
+    struct HdSavedBone {
+        C44Matrix* bone;
+        C44Matrix saved;
+    };
+
+    std::vector<HdSavedBone> s_hdSavedBones;
+    std::vector<CM2Model*> s_hdBillboardModels;
+    std::vector<C44Matrix> s_hdBoneDelta;
+    std::vector<uint8_t> s_hdBoneMoved;
+
+    // Same math as the billboard block of CM2Model::Animate, done in a camera placed at the sun.
+    void HdSunBillboard(C44Matrix& m, uint32_t billboard, const C3Vector& p, const C44Matrix& toSun, const C44Matrix& fromSun) {
+        C44Matrix s = m * toSun;
+        C3Vector& rowA = *reinterpret_cast<C3Vector*>(&s.a0);
+        C3Vector& rowB = *reinterpret_cast<C3Vector*>(&s.b0);
+        C3Vector& rowC = *reinterpret_cast<C3Vector*>(&s.c0);
+        C3Vector scale;
+        scale.x = sqrtf(s.a0 * s.a0 + s.a1 * s.a1 + s.a2 * s.a2);
+        scale.y = sqrtf(s.b0 * s.b0 + s.b1 * s.b1 + s.b2 * s.b2);
+        scale.z = sqrtf(s.c0 * s.c0 + s.c1 * s.c1 + s.c2 * s.c2);
+        C3Vector pivot = p * s;
+
+        switch (billboard) {
+            case 16: {
+                rowA.NormalizeSafe();
+                float x = rowA.x;
+                rowB.x = rowA.y;
+                rowB.y = -x;
+                rowB.z = 0.0f;
+                rowB.NormalizeSafe();
+                float cx = rowA.z * rowB.y - rowB.z * rowA.y;
+                float cy = rowA.x * rowB.z - rowB.x * rowA.z;
+                rowC.x = cx;
+                rowC.y = cy;
+                rowC.z = rowB.x * rowA.y - rowA.x * rowB.y;
+                break;
+            }
+
+            case 32: {
+                rowB.NormalizeSafe();
+                float x = rowB.x;
+                rowA.x = -rowB.y;
+                rowA.y = x;
+                rowA.z = 0.0f;
+                rowA.NormalizeSafe();
+                float cx = rowA.z * rowB.y - rowB.z * rowA.y;
+                float cy = rowA.x * rowB.z - rowB.x * rowA.z;
+                rowC.x = cx;
+                rowC.y = cy;
+                rowC.z = rowB.x * rowA.y - rowA.x * rowB.y;
+                break;
+            }
+
+            case 64: {
+                rowC.NormalizeSafe();
+                float x = rowC.x;
+                rowB.x = rowC.y;
+                rowB.y = -x;
+                rowB.z = 0.0f;
+                rowB.NormalizeSafe();
+                float ax = rowC.y * rowB.z - rowC.z * rowB.y;
+                float ay = rowB.x * rowC.z - rowB.z * rowC.x;
+                rowA.x = ax;
+                rowA.y = ay;
+                rowA.z = rowB.y * rowC.x - rowB.x * rowC.y;
+                break;
+            }
+
+            default: {
+                // 8 (and mixed flags): face the camera, here the sun. The animated twist of case 8 is left out.
+                rowA = C3Vector(0.0f, 0.0f, -1.0f);
+                rowB = C3Vector(1.0f, 0.0f, 0.0f);
+                rowC = C3Vector(0.0f, 1.0f, 0.0f);
+                break;
+            }
+        }
+
+        s.Scale(scale);
+        s.d0 = pivot.x - (s.a0 * p.x + s.b0 * p.y + s.c0 * p.z);
+        s.d1 = pivot.y - (s.a1 * p.x + s.b1 * p.y + s.c1 * p.z);
+        s.d2 = pivot.z - (s.a2 * p.x + s.b2 * p.y + s.c2 * p.z);
+        s.a3 = 0.0f;
+        s.b3 = 0.0f;
+        s.c3 = 0.0f;
+        s.d3 = 1.0f;
+        m = s * fromSun;
+    }
+
+    void HdCollectBillboardModels(const CModelBatchList& list) {
+        for (uint32_t i = 0; i < list.m_count; i++) {
+            CM2Model* model = list.m_batches[i].m_model;
+
+            if (model && model->GetBillboardBoneCount() && model->m_boneMatrices && std::find(s_hdBillboardModels.begin(), s_hdBillboardModels.end(), model) == s_hdBillboardModels.end()) {
+                s_hdBillboardModels.push_back(model);
+            }
+        }
+    }
+
+    // Rewrites the billboard bones (and the bones hanging under them) of the models about to cast; RestoreBillboards undoes it.
+    void HdShadowBillboards(const ShadowQueryBuffers& buffers, const C44Matrix& inverseView, int32_t mode, const C3Vector& sun) {
+        s_hdSavedBones.clear();
+        s_hdBillboardModels.clear();
+
+        if (mode <= 0) {
+            return;
+        }
+
+        HdCollectBillboardModels(buffers.m_untextured);
+        HdCollectBillboardModels(buffers.m_textured);
+
+        if (s_hdBillboardModels.empty()) {
+            return;
+        }
+
+        // A camera at the sun, built like the game camera (GxuXformCreateLookAtSgCompat), world up when it can.
+        C3Vector sunDir = sun; // HD: the same frozen direction as this tile
+        C3Vector up(0.0f, 0.0f, 1.0f);
+
+        if (sunDir.SquaredMag() < 0.0001f) {
+            return;
+        }
+
+        if (fabsf(sunDir.z) > 0.99f * sqrtf(sunDir.SquaredMag())) {
+            up = C3Vector(1.0f, 0.0f, 0.0f);
+        }
+
+        C44Matrix sunView;
+        GxuXformCreateLookAtSgCompat(C3Vector(0.0f, 0.0f, 0.0f), sunDir, up, sunView);
+        C44Matrix toSun = inverseView * sunView;
+        float toSunDet = toSun.Determinant();
+
+        if (fabsf(toSunDet) < 0.000001f) {
+            return;
+        }
+
+        C44Matrix fromSun = toSun.Inverse(toSunDet);
+
+        for (CM2Model* model : s_hdBillboardModels) {
+            M2Data* data = model->m_shared->m_data;
+            uint32_t count = data->m_bones.m_count;
+            s_hdBoneDelta.resize(count);
+            s_hdBoneMoved.assign(count, 0);
+
+            for (uint32_t i = 0; i < count; i++) {
+                M2CompBone& boneData = data->m_bones[i];
+                uint32_t billboard = boneData.m_flags & 0x78;
+                uint16_t parent = boneData.m_parentIndex;
+                bool parentMoved = parent < count && parent < i && s_hdBoneMoved[parent];
+
+                if (!billboard && !parentMoved) {
+                    continue;
+                }
+
+                C44Matrix& bone = model->m_boneMatrices[i];
+                C44Matrix original = bone;
+                s_hdSavedBones.push_back({ &bone, original });
+
+                if (mode == 2) {
+                    // Test: the billboard parts cast nothing (all their vertices fall on one point).
+                    bone.a0 = bone.a1 = bone.a2 = 0.0f;
+                    bone.b0 = bone.b1 = bone.b2 = 0.0f;
+                    bone.c0 = bone.c1 = bone.c2 = 0.0f;
+                    s_hdBoneMoved[i] = 1;
+                    continue;
+                }
+
+                if (parentMoved) {
+                    // Child of a turned bone: follow it, like Animate does with the parent matrix.
+                    bone = bone * s_hdBoneDelta[parent];
+                }
+
+                if (billboard) {
+                    HdSunBillboard(bone, billboard, boneData.m_pivot, toSun, fromSun);
+                }
+
+                float det = original.Determinant();
+
+                if (fabsf(det) > 0.0000001f) {
+                    s_hdBoneDelta[i] = original.Inverse(det) * bone;
+                    s_hdBoneMoved[i] = 1;
+                }
+            }
+        }
+    }
+
+    void HdRestoreBillboards() {
+        for (auto it = s_hdSavedBones.rbegin(); it != s_hdSavedBones.rend(); ++it) {
+            *it->bone = it->saved;
+        }
+
+        s_hdSavedBones.clear();
+        s_hdBillboardModels.clear();
+    }
+}
+
 // VERIFY: 2abab737 manual
 // OFFSET: 0x007BBC50
-int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, CGxTex* target, CGxTex* colorTarget, C3Vector& direction) {
+int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, CGxTex* target, CGxTex* colorTarget, C3Vector& direction, const C3Vector& sun) {
     ShadowQueryBuffers& buffers = CShadowQuery::s_bandBuffers[band];
+    if (HDShadowDiag::calls < 8) { // HD diagnostic (temporary): casters per render call this frame
+        HDShadowDiag::groups[HDShadowDiag::calls] = buffers.m_groupCount;
+        HDShadowDiag::m2[HDShadowDiag::calls++] = buffers.m_untextured.m_count + buffers.m_textured.m_count;
+    }
 
     if (!buffers.m_groupCount && !buffers.m_untextured.m_count && !buffers.m_textured.m_count) {
         CShadowQuery::Clear(target, colorTarget, data.m_texBounds[band]);
@@ -361,9 +599,9 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
     CShaderEffect* effect = CShaderEffectManager::GetEffect("ShadowMapRenderSL");
     CGWorldFrame::GetCameraPosition(&camera);
     C3Vector& pos = data.m_pos[band];
-    eye.x = pos.x - CShadowCache::s_sunDir.x * 2000.0f - camera.x;
-    eye.y = pos.y - CShadowCache::s_sunDir.y * 2000.0f - camera.y;
-    eye.z = pos.z - 2000.0f * CShadowCache::s_sunDir.z - camera.z;
+    eye.x = pos.x - sun.x * 2000.0f - camera.x;
+    eye.y = pos.y - sun.y * 2000.0f - camera.y;
+    eye.z = pos.z - 2000.0f * sun.z - camera.z;
     center.x = pos.x - camera.x;
     center.y = pos.y - camera.y;
     center.z = pos.z - camera.z;
@@ -400,7 +638,11 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
     g_theGxDevicePtr->DeviceSetRenderTarget(GxBuffers_Color, target, 0);
     GxSceneClear(GxBufferBit_Color | GxBufferBit_Depth, CImVector(0xFF, 0xFF, 0xFF, 0xFF));
 
-    if (g_shadowScissor->m_intValue && !HD::ShadowFullCasters()) {
+    if (g_shadowScissor->m_intValue
+#ifdef WOWDECOMP_VULKAN
+        && !HD::VulkanShadows::FullCasters()
+#endif
+    ) {
         GxRsSet(GxRs_ScissorTest, 1);
         float* rect = data.m_cullRects[band];
         CRect scissor;
@@ -434,7 +676,9 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
             s_maxTexturedBatches = buffers.m_textured.m_count;
         }
 
+        HdShadowBillboards(buffers, inverseView, HD::ShadowBillboardMode(), sun); // HD: tree cards face the sun, not the camera
         CM2Model::RenderModelBatchesShadowMap(buffers.m_untextured, buffers.m_textured);
+        HdRestoreBillboards(); // HD: camera-facing bones back for the normal render
     }
 
     g_theGxDevicePtr->RsPop();
@@ -596,6 +840,36 @@ bool CWorldScene::IsBeyondFadeDistance(const C3Vector& position, uint32_t fadeLe
     return dx * dx + (dy * dy + dz * dz) > CWorldScene::s_fadeDistMinSqr[fadeLevel];
 }
 
+// HD: which doodads a shadow band takes must not depend on the camera. The engine measured the fade distance from
+// the camera (s_activeWorldView): a camera a few yards away (collision, zoom, a turn) dropped a third of the trees
+// from the shadow maps, and every shadow on screen changed at once (flicker with a still view). With the Vulkan
+// shadows (full casters) the distance is taken from the band's own centre, which only moves with the player.
+static bool ShadowBeyondFade(const CShadowCacheQueryData& data, int32_t band, const C3Vector& position, uint32_t fadeLevel) {
+#ifdef WOWDECOMP_VULKAN
+    if (HD::VulkanShadows::FullCasters()) {
+        const C3Vector& centre = data.m_pos[band];
+        float dx = position.x - centre.x;
+        float dy = position.y - centre.y;
+        float dz = position.z - centre.z;
+        float limit = CWorldScene::s_fadeDistMinSqr[fadeLevel];
+        // HD: hdShadowCasterFade. The fade distance (25 yd for small doodads, 90 for trees) measured from the band's
+        // centre, which follows the player in 2..16 yd steps: a bush or a tree near that distance left the shadow map
+        // and came back at each step, so its shadow blinked at precise places as the player moved (where it fell
+        // depended on the sun). Band 0 now keeps every caster in its box; band 1 keeps them 40 yd past the fade
+        // distance, beyond band 0 where its own shadows show.
+        if (HD::ShadowCasterFade()) {
+            if (band == 0) return false;
+            if (band == 1) {
+                float reach = sqrtf(limit) + 40.0f;
+                limit = reach * reach;
+            }
+        }
+        return dx * dx + dy * dy + dz * dz > limit;
+    }
+#endif
+    return CWorldScene::IsBeyondFadeDistance(position, fadeLevel);
+}
+
 // VERIFY: 18313b4e auto
 // OFFSET: 0x007BB460
 static void GetChunkRect(const CAaBox& box, CiRect& rect) {
@@ -719,7 +993,7 @@ void CShadowQuery::QueryMapObjDefsBand(CShadowCacheQueryData& data, int32_t band
                 doodad->m_shadowStamps[band] = CShadowQuery::s_stamp;
                 CM2Model* model = doodad->m_model;
 
-                if (!model || !(doodad->m_flags & 0x80) || CWorldScene::IsBeyondFadeDistance(doodad->m_sphere.c, doodad->m_fadeLevel) || maxDoodadSize < doodad->m_sphere.r) {
+                if (!model || !(doodad->m_flags & 0x80) || ShadowBeyondFade(data, band, doodad->m_sphere.c, doodad->m_fadeLevel) || maxDoodadSize < doodad->m_sphere.r) {
                     continue;
                 }
 
@@ -849,7 +1123,14 @@ void CShadowQuery::QueryTerrainBand(CShadowCacheQueryData& data, int32_t band) {
                 doodad->m_shadowStamps[band] = CShadowQuery::s_stamp;
                 CM2Model* model = doodad->m_model;
 
-                if (!model || !(doodad->m_flags & 0x80) || CWorldScene::IsBeyondFadeDistance(doodad->m_sphere.c, doodad->m_fadeLevel) || maxSize < doodad->m_sphere.r) {
+                // HD diagnostic (temporary): why terrain doodads are left out of this band
+                int* hdTq = HDShadowDiag::tq[band < 3 ? band : 2];
+                ++hdTq[0];
+                if (model && !(doodad->m_flags & 0x80)) ++hdTq[1];
+                else if (model && ShadowBeyondFade(data, band, doodad->m_sphere.c, doodad->m_fadeLevel)) ++hdTq[2];
+                else if (model && maxSize < doodad->m_sphere.r) ++hdTq[3];
+
+                if (!model || !(doodad->m_flags & 0x80) || ShadowBeyondFade(data, band, doodad->m_sphere.c, doodad->m_fadeLevel) || maxSize < doodad->m_sphere.r) {
                     continue;
                 }
 

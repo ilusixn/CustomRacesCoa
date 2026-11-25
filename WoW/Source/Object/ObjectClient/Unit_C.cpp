@@ -175,6 +175,7 @@
 #include "WoW/Source/UIUtil/Tooltip.h"
 #include "WoW/Source/WorldClient/FrameTime.h"
 #include "WoW/Source/WorldClient/Map.h"
+#include "WoW/Source/WorldClient/HD/HdCataRipples.h"
 #include "WoW/Source/WowSvcs/WowSvcsClient/ClientServices.h"
 #include "CoA/Source/Modules/InitHooks.h"
 
@@ -2059,6 +2060,12 @@ void CGUnit_C::RotateWheels() {
 // VERIFY: 30525646 manual
 // OFFSET: 0x0071CBA0
 void CGUnit_C::CreateRipple(uint32_t a2) {
+    // HD: Cata water (HdCataRipples): with Cata's displacement map a dead unit makes no ripple, as in Cata 15595.
+    const bool cataRipples = HD::CataRipplesActive();
+    if (cataRipples && this->m_unit->m_unitFieldHealth <= 0) {
+        return;
+    }
+
     int32_t liquidType;
     float liquidHeight;
     int32_t a4;
@@ -2072,6 +2079,16 @@ void CGUnit_C::CreateRipple(uint32_t a2) {
     World::QueryObjectLiquidFlags(this->m_worldObject, &flag8, &flag9);
 
     if (!flag8) {
+        return;
+    }
+
+    // HD: the unit perturbs Cata's displacement map instead of making 3.3.5 ring ripples.
+    if (cataRipples) {
+        if (a2) {
+            this->m_nextRippleTime = 0;
+        }
+
+        HD::CataRipplesUnit(this, liquidHeight);
         return;
     }
 

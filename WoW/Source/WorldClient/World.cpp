@@ -1,3 +1,6 @@
+#include "WoW/Source/WorldClient/HD/HdCataWmoStreaming.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h"
+#include "WoW/Source/WorldClient/HD/HdDetailDoodad.h" // HD: hdGrassBuffers
 #include "World.h"
 #include "WoW/Source/WorldClient/HD/HdWater.h"
 #include "CoA/Source/Modules/Graphics.h"
@@ -6,6 +9,10 @@
 #include "Engine/Source/Gx/LuxVelum.h"
 #include "Engine/Source/Gx/Lumenveil.h"
 #include "WoW/Source/WorldClient/WorldConstants.h"
+#include "Engine/Source/Model2/HdExtraLamps.h" // HD: hdExtraLampsObjects
+#include "WoW/Source/WorldClient/HD/HdCataViewDistance.h" // HD: Cata view policy
+#include "WoW/Source/WorldClient/HD/HdTime.h" // HD: hdSunGlareDim
+
 #include <cstdlib>
 #include <new>
 #include <algorithm>
@@ -22,6 +29,7 @@
 #include "Engine/Source/Tempest/CWFrustum.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/Gx/Types.h"
+#include "Engine/Source/Gx/GxSeam.h"
 #include "Engine/Source/Gxu/Gxu.h"
 #include "Engine/Source/Gxu/GxuLight.h"
 #include "Engine/Source/Gxu/GxuScene.h"
@@ -102,6 +110,9 @@
 #include "WoW/Source/WorldClient/WorldParam.h"
 #include "WoW/Source/WorldClient/WorldView.h"
 #include "WoW/Source/WorldClient/Zones.h"
+#include "WoW/Source/WorldClient/HD/HdCataMirror.h" // HD: Cata water
+#include "WoW/Source/WorldClient/HD/HdCataWater.h" // HD: Cata water material
+#include "WoW/Source/WorldClient/HD/HdWater.h" // HD: hdWater (Forever PBR water)
 #include "WoW/Source/Ui/MinimapFrame.h"
 #include <malloc.h>
 #include <cstring>
@@ -674,6 +685,7 @@ int32_t World::QueryLiquidStatus(C3Vector* pos, int32_t* liquidType, float* heig
 int32_t World::QueryLiquidSounds(CMapEntity* entity, float radius, TSGrowableArray<World::LiquidQueryResult>& results) {
     if (entity->m_staticFlags & 0x1) {
         uint32_t distance = MAX_SOUND_EXT_LEVEL;
+
         entity->QueryLiquidSounds(results, &distance);
 
         if (distance < MIN_SOUND_EXT_LEVEL) {
@@ -703,7 +715,7 @@ void World::SetNearClip(float nearClip) {
 // VERIFY: 632775d6 auto
 // OFFSET: 0x0077F4A0
 void World::SetHorizonFarClipScale(float scale) {
-    World::s_horizonFarClipScale = scale;
+    World::s_horizonFarClipScale = HD::CataViewDistance::HorizonScale(scale); // HD: keep base CVar intact
 }
 
 // VERIFY: 28a08d04 auto
@@ -1082,6 +1094,7 @@ uint64_t World::QueryObjectParentParam64(CMapBaseObj* object) {
 CMapEntity* CMap::ObjectCreate(CM2Model* model, MAP_OBJECT_FUNC func, void* funcParam, uint64_t param64, uintptr_t param32, uint32_t flags) {
     CMapEntity* entity = CMap::AllocEntity((flags >> 3) & 0x1);
     entity->m_model = model;
+    HD::ExtraLamps::SetObjectModel(model, true); // HD: world object
     entity->m_funcParam64 = param64;
     entity->m_funcParam32 = param32;
     entity->m_position = C3Vector(10000000.0f, 10000000.0f, 10000000.0f);
@@ -1090,6 +1103,7 @@ CMapEntity* CMap::ObjectCreate(CM2Model* model, MAP_OBJECT_FUNC func, void* func
     entity->m_targetDiffuseLightScale = 1.0f;
     entity->m_type |= CMapBaseObj::Type_UserCreated;
     entity->m_staticFlags = (entity->m_staticFlags & ~0xEC02) | ((flags & 0x1) << 1) | ((flags & 0x4) << 8) | (~(flags << 10) & 0x800) | (((flags >> 3) & 0x1) << 13) | ((flags & 0x10) << 11);
+
     entity->m_flags = static_cast<MapObjFlag>(0);
     entity->m_func = nullptr;
     entity->unused_00B4 = 0;
@@ -1133,6 +1147,7 @@ void World::ObjectSetModel(CMapEntity* entity, CM2Model* model) {
 
     entity->m_staticFlags &= ~0x4000;
     entity->m_model = model;
+    HD::ExtraLamps::SetObjectModel(model, true); // HD: world object
 
     if (!model) {
         return;
@@ -1216,6 +1231,20 @@ void World::PrepareAreaOfInterest(const C3Vector& position) {
     } else {
         streamDistance = distance;
     }
+
+    streamDistance = HD::CataViewDistance::StreamingDistance(farClip, distance, streamDistance); // HD: Cata prefetch
+
+    // Cata recomputes the guard with World near/far, which can differ from the camera's planes.
+    // Keep the terrain streaming policy above intact, and pay this extra math only while enabled.
+    float hdWmoCornerDistance = distance;
+    if (HD::CataWmoStreaming::Enabled()) {
+        C44Matrix hdWmoProjection;
+        GxuXformCreateProjection_Exact(fov * 0.6f, camera->m_aspect, World::s_nearClip, farClip, hdWmoProjection);
+        C3Vector hdWmoCorners[8];
+        GxuXformCalcFrustumCorners(view, hdWmoProjection, hdWmoCorners);
+        hdWmoCornerDistance = sqrtf(hdWmoCorners[7].z * hdWmoCorners[7].z + hdWmoCorners[7].y * hdWmoCorners[7].y + hdWmoCorners[7].x * hdWmoCorners[7].x);
+    }
+    HD::CataWmoStreaming::Update({position.x,position.y,position.z}, farClip, hdWmoCornerDistance);
 
     CWorld::s_groupAreaOfInterest.b = C3Vector(position.x - 150.0f, position.y - 150.0f, position.z - 150.0f);
     CWorld::s_groupAreaOfInterest.t = C3Vector(position.x + 150.0f, position.y + 150.0f, position.z + 150.0f);
@@ -1333,11 +1362,29 @@ void World::SetDetailDoodadDist(float dist) {
 // VERIFY: 5f5281b3 auto
 // OFFSET: 0x00780770
 float World::ValidateFarClip(float farClip, int32_t mapID) {
+    // HD: Cata distance policy (Mado); otherwise CoA's clamp (AscGraphics.cpp:FUN_1026ad40, orig hook 0x780770).
+    if (HD::CataViewDistance::Enabled()) {
+        float maxFarClip = 4750.0f / 3.0f;
+
+        if (mapID < 530 || mapID == 575 || mapID == 543) {
+            if (!CWorldParam::cvar_farClipOverride || CWorldParam::cvar_farClipOverride->m_intValue < 1) {
+                maxFarClip = 2375.0f / 3.0f;
+            }
+        } else if (OsGetPhysicalMemory() <= 0x40000000) {
+            maxFarClip = 2375.0f / 3.0f;
+        }
+
+        MapRec* rec = mapID >= 0 && g_mapDB.m_loaded && g_mapDB.m_recordsById ? g_mapDB.GetRecord(mapID) : nullptr;
+        return HD::CataViewDistance::ResolveFarClip(farClip, mapID, OsGetPhysicalMemory(), rec != nullptr,
+                                                   rec && rec->m_instanceType != 0, maxFarClip);
+    }
+
     // CoA: AscGraphics.cpp:FUN_1026ad40 (orig hook 0x780770) replaces the stock clamp (CoA::Graphics::FarClipClamp has the
     // ranges); LuxVelum may widen the result.
     float clamped = CoA::Graphics::FarClipClamp(farClip, static_cast<uint32_t>(mapID));
     clamped = LumenFarClipClamp(farClip, mapID, clamped);
     return g_luxVelum && g_luxVelum->farClipClamp ? g_luxVelum->farClipClamp(farClip, mapID, clamped) : clamped;
+
 }
 
 // VERIFY: 1f595043 auto
@@ -1426,6 +1473,15 @@ void DayNight::Update(int32_t reset, const C3Vector* cameraPos) {
         if (glare == 0.0f) {
             DayNight::ClearLightFlag(1);
         }
+
+        // HD diagnostic: the sun glare's darkening over the hdSunDiag window (before hdSunGlareDim)
+        if (glare < HDShadowDiag::glareMin) HDShadowDiag::glareMin = glare;
+        if (glare > HDShadowDiag::glareMax) HDShadowDiag::glareMax = glare;
+        // HD: hdSunGlareDim (default 0): looking at the sun no longer darkens the world. The glare follows an
+        // occlusion query of the sun; with hdSunPath 1 the sun is low, often behind swaying leaves, and the
+        // up to 35% darkening of all the light flickered over the whole screen.
+        glare *= HD::SunGlareDim();
+        if (glare > HDShadowDiag::glareUsed) HDShadowDiag::glareUsed = glare;
     }
 
     DayNight::UpdateLighting();
@@ -1473,6 +1529,7 @@ void CWorldScene::ClearObjectFadeoutList() {
 // VERIFY: ca15b88d auto
 // OFFSET: 0x00783180
 void World::UnloadMap() {
+    HD::CataWmoStreaming::Invalidate();
     CWorldScene::ClearObjectFadeoutList();
 
     if (CMap::bActive) {
@@ -1930,6 +1987,14 @@ void CWorldScene::UpdateViewerLiquid() {
 // VERIFY: a0789a2d auto
 // OFFSET: 0x00790A80
 void CWorldScene::RenderLiquidPass() {
+    // HD: the Vulkan device's seam (Engine/Source/Gx/GxSeam.h): its bracket runs this function inside its own.
+    if (GxSeamEnter(GxSeam_LiquidPass)) {
+        HD::CataMirrorChoosePlane(); // HD: Cata water (Vulkan): the reflection plane, before the device's BeforeLiquids stages
+        HD::CataWaterBeginLiquidPass(); // HD: Cata water material: forgets last frame's device inputs
+        GxSeamBracket<void (*)()>(GxSeam_LiquidPass)();
+        return;
+    }
+
     CWorldScene::ApplyFogState();
 
     if ((CWorld::enables & Enable_Water) && CWorldScene::s_liquidRenderer) {
@@ -1941,6 +2006,7 @@ void CWorldScene::RenderLiquidPass() {
             g_luxVelum->waterPassBegin(CWorldScene::s_liquidRenderer->m_instances[1].Count() != 0);
         }
 
+
         CWorldScene::s_liquidRenderer->Flush(CWorldScene::s_activeWorldView, 1);
 
         LumenLiquidInstancesDone();
@@ -1950,6 +2016,7 @@ void CWorldScene::RenderLiquidPass() {
         }
 
         HD::WaterEndLiquidPass();
+
     }
 
     CMap::RenderWaterRipples();
@@ -1993,6 +2060,7 @@ void CWorldScene::FrustumSet(CRect* rect) {
     }
 
     CWorldScene::frustumStack[CWorldScene::frustumIndex].CalcPlanesFromCorners(corners);
+    HD::CataMirrorWidenFrustumSet(CWorldScene::s_frustumCorners, rect->minX, rect->minY, rect->maxX, rect->maxY); // HD: Cata water (HdCataMirror.h)
 }
 
 // VERIFY: 65468f88 manual
@@ -2033,6 +2101,7 @@ void __fastcall CWorldScene::FrustumSet(const C3Vector* corners, const CRect& re
     }
 
     CWorldScene::frustumStack[CWorldScene::frustumIndex].CalcPlanesFromCorners(frustumCorners);
+    HD::CataMirrorWidenFrustumSet(corners, rect.minX, rect.minY, rect.maxX, rect.maxY); // HD: Cata water (HdCataMirror.h)
 }
 
 // VERIFY: d9802889 auto
@@ -2121,6 +2190,7 @@ void CWorldScene::FrustumPush() {
 // VERIFY: 11ca4f8e manual
 // OFFSET: 0x00791980
 void CWorldScene::CullHorizon(CRect* rect) {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::HorizonCull);
     if (!(CWorld::enables & Enable_LowDetail)) {
         return;
     }
@@ -2174,6 +2244,7 @@ void CWorldScene::AddDoodadDefModelToModelScene(CMapDoodadDef* doodadDef) {
         float dx = doodadDef->m_sphere.c.x - CWorldScene::s_activeWorldView.x;
         float dy = doodadDef->m_sphere.c.y - CWorldScene::s_activeWorldView.y;
         float dz = doodadDef->m_sphere.c.z - CWorldScene::s_activeWorldView.z;
+
         float distSq = dz * dz + dy * dy + dx * dx;
 
         if (distSq > CWorldView::s_fadeDistSqr[doodadDef->m_fadeLevel]) {
@@ -2212,6 +2283,7 @@ void CWorldScene::AddDoodadDefModelToModelScene(CMapDoodadDef* doodadDef) {
     if (CoA::ClientHooks::options.doodadFadeStore) {
         doodadDef->m_model->m_fadeAlpha = alpha;
     }
+
 }
 
 // VERIFY: 300a631e auto
@@ -2608,6 +2680,7 @@ void CWorldScene::UpdateOcclusion(CSortEntry* entry) {
 
             if (CWorldScene::s_occlusionFarDepth > chunk->m_distToCamera && CWorldScene::s_occlusionNearDepth < chunk->m_distToCamera) {
                 chunk->ClipBufferUpdate();
+                HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::CullClipUpdates);
             }
         }
 
@@ -2620,6 +2693,7 @@ void CWorldScene::UpdateOcclusion(CSortEntry* entry) {
         CMapChunk* next = entry->m_holedChunkList.Next(chunk);
         chunk->m_sortListLink.Unlink();
         chunk->ClipBufferUpdate();
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::CullClipUpdates);
         chunk = next;
     }
 
@@ -2885,6 +2959,10 @@ void CWorldScene::Update(C3Vector* camPos, C3Vector* camTarget) {
 
     CWorldScene::frustumIndex = 0;
     CWorldScene::frustumStack[0].CalcPlanesFromCorners(CWorldScene::s_frustumCorners);
+    // HD: Cata water (Vulkan): the map chunks, their doodads, the map objects and the liquids are added to the sort
+    // table with this frustum (CMapArea::Update -> AddMapChunk), before Render widens its own: widen it here too, or a
+    // tree just off the screen is never drawn and its reflection pops out (the plane is last frame's, HdCataMirror.h)
+    HD::CataMirrorWidenCulling();
 
     CMapChunk::farCornerIndex = 0;
 
@@ -3022,6 +3100,7 @@ void CWorldScene::LocateViewer3() {
 // VERIFY: a040cfec manual
 // OFFSET: 0x007964A0
 void CWorldScene::RenderMapObjDefGroups() {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::WmoDraw);
     g_theGxDevicePtr->RsPush();
     CWorldScene::frustumIndex++;
     CWorldScene::frustumStack[CWorldScene::frustumIndex] = CWorldScene::frustumStack[CWorldScene::frustumIndex - 1];
@@ -3565,11 +3644,20 @@ CWFrustum* CWorldScene::AllocFrustum() {
 // VERIFY: 09b34ce3 manual
 // OFFSET: 0x007984A0
 void CWorldScene::RenderDetailDoodads() {
+    // HD: the Vulkan device's seam (Engine/Source/Gx/GxSeam.h): its bracket runs this function inside its own.
+    if (GxSeamEnter(GxSeam_DetailDoodads)) {
+        GxSeamBracket<void (*)()>(GxSeam_DetailDoodads)();
+        return;
+    }
+
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::DetailDoodads); // HD: after the seam, counted once
+
     g_theGxDevicePtr->RsPush();
     g_theGxDevicePtr->XformPush(GxXform_World);
     g_theGxDevicePtr->XformPush(GxXform_Tex1);
 
     int32_t shaders = CDetailDoodad::InitializeRenderState();
+    HD::DetailDoodadPrepareBuffers(); // HD: hdGrassBuffers, fills before the first grass draw (DetailDoodad.cpp)
     C44Matrix world;
 
     CDetailDoodadInst* next;
@@ -3579,14 +3667,18 @@ void CWorldScene::RenderDetailDoodads() {
         CMapChunk* chunk = inst->m_chunk;
         inst->m_age = 0;
 
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassChunks);
+        uint64_t hdPerfLights = HD::CataRenderPerf::Begin();
         CM2Lighting lighting(chunk->m_sphere);
         World::s_m2Scene->SelectLights(&lighting);
         chunk->SelectLights(&lighting);
+        if (hdPerfLights) HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::GrassLights, hdPerfLights);
 
         world = C44Matrix();
         world.Translate(chunk->m_topLeftCoords - CWorldScene::s_activeWorldView);
 
         if (shaders) {
+            HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::GrassConstants);
             CDetailDoodad::SetupVertexShader(world, 0);
         } else {
             lighting.SetupGxLights(&CWorldScene::s_activeWorldView);
@@ -3598,7 +3690,7 @@ void CWorldScene::RenderDetailDoodads() {
             stack.m_mtx[stack.m_level] = world;
         }
 
-        inst->DrawBatches();
+        { HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::GrassDraw); inst->DrawBatches(); }
         inst->m_link.Unlink();
         CMap::s_detailDoodadUpdateList.LinkToTail(inst);
     }
@@ -3743,6 +3835,7 @@ void CWorldScene::RenderChunksSinglePass() {
 // VERIFY: 981a5585 manual
 // OFFSET: 0x00798DA0
 void CWorldScene::RenderChunks() {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::Terrain);
     g_theGxDevicePtr->RsPush();
     CMapRenderChunk::s_fogColor = *reinterpret_cast<CImVector*>(&g_theGxDevicePtr->m_appRenderStates[GxRs_FogColor].m_value.m_data.i[0]);
 
@@ -3904,6 +3997,7 @@ void CWorldScene::CullDoodadsExterior(TSList<CMapBaseObjLink, TSGetExplicitLink<
             if (doodadDef->m_cullPassStamp != CWorldScene::s_cullPassStamp) {
                 doodadDef->m_cullPassStamp = CWorldScene::s_cullPassStamp;
                 doodadDef->m_culled = 1;
+                HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::CullDoodadsTested);
                 int32_t culled = CWorldScene::FrustumCull(doodadDef->m_sphere.c, doodadDef->m_sphere.r);
 
                 if (!culled) {
@@ -4004,13 +4098,20 @@ void CWorldScene::CullChunks(CSortEntry* entry, uint32_t index) {
         CMapChunk* next = entry->m_mapChunkList.Next(chunk);
         chunk->m_sortListLink.Unlink();
 
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::CullChunksTested);
+
         if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(chunk->m_bbox) && !CWorldOcclusion::QueryVolumes(&chunk->m_sphere) && !CWorldOcclusion::QueryBuffer(&chunk->m_bbox, 0)) {
+            HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::CullChunksKept);
+            uint64_t hdPerf = HD::CataRenderPerf::Begin();
             CWorldScene::CullDoodadsExterior(&chunk->m_doodadDefLinkList, CWorldView::GetFadeLevelForDistance(chunk->m_distToCamera));
+            HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullChunkDoodads, hdPerf);
 
             if (CWorldScene::frustumStack[CWorldScene::frustumIndex].Cull(chunk->m_bbox2) && !CWorldOcclusion::QueryBuffer(&chunk->m_bbox2, 0)) {
                 if (chunk->m_header->m_holes != 0xFFFF) {
                     CWorldScene::s_chunksRendered++;
+                    hdPerf = HD::CataRenderPerf::Begin();
                     chunk->RenderPrep();
+                    HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullChunkPrep, hdPerf);
 
                     CMapRenderChunk* renderChunk = chunk->m_renderChunk;
 
@@ -4151,24 +4252,43 @@ CSortTable::CSortTable() {
 // VERIFY: 4e2f336e manual
 // OFFSET: 0x0079A790
 void CWorldScene::CullSortTable(CRect* rect) {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::SortCull);
+    uint64_t hdPerf = HD::CataRenderPerf::Begin();
     CWorldScene::CreateOcclusionVolumes(&CWorldScene::s_activeWorldView, CWorldScene::s_frustumCorners, 0);
+    HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullVolumes, hdPerf);
     CWorldScene::frustumIndex++;
     CWorldScene::frustumStack[CWorldScene::frustumIndex] = CWorldScene::frustumStack[CWorldScene::frustumIndex - 1];
     CWorldScene::FrustumSet(rect);
+    HD::CataMirrorWidenCulling(); // HD: Cata water (Vulkan): FrustumSet rebuilt the planes from the corners
 
     CSortEntry* entry = CWorldScene::sortTable.m_table;
 
     for (uint32_t i = 0; i < 64; i++) {
+        // HD: hdCataRenderPerf, one stage per part (Begin returns 0 when off)
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::CullChunks(entry, i);
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullChunks, hdPerf);
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::CullMapObjDefGroups(entry, rect, i);
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullGroups, hdPerf);
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::CullLiquid(entry);
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullLiquid, hdPerf);
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::CullEntitys(entry);
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullEntitys, hdPerf);
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::CullDoodads(entry, CWorldView::GetFadeLevelForDistance(i * 33.333332f));
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullDoodads, hdPerf);
+        hdPerf = HD::CataRenderPerf::Begin();
         CWorldScene::UpdateOcclusion(entry);
+        HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullOcclusion, hdPerf);
         entry++;
     }
 
+    hdPerf = HD::CataRenderPerf::Begin();
     CWorldScene::CullHorizon(rect);
+    HD::CataRenderPerf::End(HD::CataRenderPerf::Stage::CullHorizon, hdPerf);
     CWorldScene::frustumIndex--;
 }
 
@@ -4403,6 +4523,7 @@ void CMap::UpdateEntity(CMapEntity* entity) {
     } else {
         entity->m_staticFlags |= 0x8;
         entity->m_targetDiffuseLightScale = dirLightScaleAmount;
+
     }
 }
 
@@ -4425,6 +4546,7 @@ void CWorldScene::CullModelSplitBody(CM2Model* model, uint32_t boneId, int32_t s
 // VERIFY: a400f932 manual
 // OFFSET: 0x00793980
 void CWorldScene::RenderEntitys() {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::Entities);
     int32_t streaming = SFile::IsStreamingMode();
     CMapEntity* entity = CWorldScene::sortTable.m_visibleEntityList.Head();
 
@@ -4447,6 +4569,7 @@ void CWorldScene::RenderEntitys() {
         if (CoA::Graphics::EntityShadows() && model && model->IsLoaded(0, 0) && !(entity->m_staticFlags & 0x4)) {
             CGUnit_C* unit = static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(WOWGUID{ entity->m_funcParam64 }, TYPE_UNIT, __FILE__, __LINE__));
 
+
             if (!unit) {
                 if (entity->m_staticFlags & 0x800) {
                     M2SequenceInfo info;
@@ -4456,6 +4579,7 @@ void CWorldScene::RenderEntitys() {
                 }
             } else {
                 if ((entity->m_staticFlags & 0x800) && unit->m_unit->m_unitFieldBytes1[0] != UNIT_SUBMERGED) {
+
                     CAaBox standBox = unit->GetStandBox();
                     CWorldScene::RequestModelStreaming(model, &standBox);
                 }
@@ -4785,6 +4909,7 @@ CMapEntity* CMap::ObjectCreateStatic(CM2Model* model, const C44Matrix& matrix, M
     CMapEntity* entity = CMap::AllocEntity(0);
     entity->m_type |= CMapBaseObj::Type_UserCreated;
     entity->m_staticFlags = (entity->m_staticFlags & 0xFFFFA390) | 0x400;
+
     entity->m_flags = MAPOBJ_FLAG_UNPLACED;
     entity->m_func = nullptr;
     entity->unused_00B4 = 0;
@@ -4798,6 +4923,7 @@ CMapEntity* CMap::ObjectCreateStatic(CM2Model* model, const C44Matrix& matrix, M
     entity->m_m2AmbientColor = color;
     entity->m_funcParam32 = param32;
     entity->m_model = model;
+    HD::ExtraLamps::SetObjectModel(model, true); // HD: world object
     entity->m_sphere.c.x = matrix.d0;
     entity->m_sphere.c.y = matrix.d1;
     entity->m_diffuseLightScale = 1.0f;
@@ -4840,6 +4966,7 @@ CMapEntity* CMap::ObjectCreateStaticEx(CM2Model* model, const C44Matrix& matrix,
     CMapEntity* entity = CMap::AllocEntity(0);
     entity->m_type |= CMapBaseObj::Type_StaticEntityEx;
     entity->m_staticFlags = (entity->m_staticFlags & 0xFFFFA7D0) | 0x400;
+
     entity->m_func = nullptr;
     entity->unused_00B4 = 0;
     entity->m_flags = MAPOBJ_FLAG_UNPLACED;
@@ -4855,6 +4982,7 @@ CMapEntity* CMap::ObjectCreateStaticEx(CM2Model* model, const C44Matrix& matrix,
     entity->m_funcParam32 = param32;
     entity->m_funcParam64 = param64;
     entity->m_model = model;
+    HD::ExtraLamps::SetObjectModel(model, true); // HD: world object
     entity->m_sphere.c.x = matrix.d0;
     entity->m_sphere.c.y = matrix.d1;
     entity->m_diffuseLightScale = 1.0f;
@@ -4946,6 +5074,7 @@ void CWorldScene::CullModelRecursive(CM2Model* model) {
 // VERIFY: 545e3065 manual
 // OFFSET: 0x00795F80
 void CWorldScene::RenderHorizon() {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::Horizon);
     C44Matrix savedProjection;
     C44Matrix projection;
     CWorldScene::BuildHorizonProjection(&projection);
@@ -4971,9 +5100,18 @@ void CWorldScene::RenderHorizon() {
         area->m_horizonLink.Unlink();
     }
 
-    uint32_t count = 0;
-    CMapObjGroup** groups = static_cast<CMapObjGroup**>(alloca(256 * sizeof(CMapObjGroup*)));
-    C44Matrix** matrices = static_cast<C44Matrix**>(alloca(256 * sizeof(C44Matrix*)));
+    // HD: bounded horizon batches; a wider view must not overrun the original 256-group arrays.
+    HD::CataViewDistance::FixedBatch<CMapObjGroup*, C44Matrix*> batch;
+    int32_t a5 = -1;
+    auto emit = [&](CMapObjGroup** groups, uint32_t count, C44Matrix** matrices) {
+        DayNight::DNInfo* info = DayNight::GetInfo();
+        GxRsSet(GxRs_FogStart, 0.0f);
+        GxRsSet(GxRs_FogEnd, 1.0f);
+        GxRsSet(GxRs_FogColor, *reinterpret_cast<int32_t*>(&info->m_fog.m_color));
+        GxRsSet(GxRs_Fog, 1);
+        GxRsSet(GxRs_Lighting, 0);
+        CMapObj::RenderMapObjGroupsColor(groups, count, matrices, &world, &a5);
+    };
     CMapObjDef* nextDef;
 
     for (CMapObjDef* def = CWorldScene::sortTable.m_horizonMapObjList.Head(); def; def = nextDef) {
@@ -4985,9 +5123,7 @@ void CWorldScene::RenderHorizon() {
                 CMapObjGroup* group = mapObj->GetGroup(i, 0);
 
                 if (group->m_flags & 0x8) {
-                    groups[count] = group;
-                    matrices[count] = &def->m_mat;
-                    count++;
+                    batch.Push(group, &def->m_mat, emit); // HD: flush before capacity is exceeded
                 }
             } else if (!mapObj->IsGroupLoading(i)) {
                 mapObj->ReadGroup(i);
@@ -4997,16 +5133,7 @@ void CWorldScene::RenderHorizon() {
         def->m_horizonLink.Unlink();
     }
 
-    if (count) {
-        DayNight::DNInfo* info = DayNight::GetInfo();
-        GxRsSet(GxRs_FogStart, 0.0f);
-        GxRsSet(GxRs_FogEnd, 1.0f);
-        GxRsSet(GxRs_FogColor, *reinterpret_cast<int32_t*>(&info->m_fog.m_color));
-        GxRsSet(GxRs_Fog, 1);
-        GxRsSet(GxRs_Lighting, 0);
-        int32_t a5 = -1;
-        CMapObj::RenderMapObjGroupsColor(groups, count, matrices, &world, &a5);
-    }
+    batch.Flush(emit); // HD: final partial batch
 
     GxXformPop(GxXform_World);
     g_theGxDevicePtr->RsPop();

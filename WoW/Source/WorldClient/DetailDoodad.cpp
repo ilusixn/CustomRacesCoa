@@ -1,7 +1,15 @@
+#ifdef WOWDECOMP_FSR
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/fsr/HdFsrRigid.h"
+#endif
 #include "DetailDoodad.h"
 #include "WoW/Source/WorldClient/HD/HdDetailDoodad.h"
 #include "WoW/Source/WorldClient/HD/HdGrassWind.h"
 #include <algorithm>
+#include <algorithm>
+#include <cstdlib>
+#include <vector>
+#include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
 #include <cmath>
 #include <unordered_map>
 #include "CoA/Source/Modules/CrashContext.h"
@@ -36,6 +44,7 @@
 #include "WoW/Source/WorldClient/CMapBaseObjLink.h"
 #include "WoW/Source/WorldClient/DayNight.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
+#include "WoW/Source/WorldClient/HD/HdDetailDoodad.h" // HD: hdGrassLight
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/MapArea.h"
 #include "WoW/Source/WorldClient/MapChunk.h"
@@ -44,6 +53,8 @@
 #include "WoW/Source/WorldClient/Types.h"
 #include "WoW/Source/WorldClient/World.h"
 #include "Engine/Source/ShaderEffect/Types.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h" // HD: hdCataRenderPerf
+#include "WoW/Source/WorldClient/SortTable.h"
 
 // STATIC: 0x00D1C4C4
 static uint32_t s_indexBufferSize;
@@ -56,6 +67,154 @@ static uint32_t unk_D1C4DC;
 
 // STATIC: 0x00D1C4E8
 static uint32_t unk_D1C4E8;
+
+// HD: hdGrassBuffers -- number of persistent vertex/index buffer pairs for the grass batches. The 3.3.5 client
+// keeps 128; past that each batch gets a stream buffer and refills its vertices every frame (long view distance:
+// hundreds of refills a frame). 0 = native 128.
+static CVar* s_hdGrassBuffers;
+static CVar* s_hdGrassKeep;
+
+// HD: hdGrassFillBudget, grass batches filled per frame at most (0 = no limit). The sort list runs near to far, so
+// the near grass is filled first and a far batch past the budget waits a frame or two (not drawn meanwhile).
+static CVar* s_hdGrassFillBudget;
+static uint32_t s_hdFillsLeft = 0xFFFFFFFFu;
+
+static bool HdGrassBuffersChanged(CVar*, const char*, const char* value, void*) {
+    int32_t pairs = value ? atoi(value) : -1;
+
+    if (pairs != 0 && (pairs < 128 || pairs > 4096)) {
+        return false;
+    }
+
+    CDetailDoodad::s_bPoolsDirty = 1; // pools rebuilt by the native path (UpdatePools), like a density change
+    return true;
+}
+
+static uint32_t HdGrassBufferPairs() {
+    int32_t pairs = s_hdGrassBuffers ? s_hdGrassBuffers->m_intValue : 0;
+    return pairs >= 128 && pairs <= 4096 ? static_cast<uint32_t>(pairs) : 128;
+}
+
+// HD: hdGrassPack. The pools keep hdGrassBuffers pairs' worth of bytes, but a batch takes only the vertices and
+// indices it uses (in units of kHdPackUnit) instead of a whole 4096-item pair, and there are kHdPackObjects
+// times more buffer objects; so the same memory keeps several times more grass ready. 0 = native fixed pairs.
+static CVar* s_hdGrassPack;
+static bool s_hdPacked; // the current pools were made for hdGrassPack
+constexpr uint32_t kHdPackUnit = 64;
+constexpr uint32_t kHdPackObjects = 4;
+constexpr uint32_t kHdPackIndexScale = 2; // a grass batch has about 1.5 indices per vertex: twice the index space (2 bytes each)
+
+struct HdPackSpace {
+    struct Range {
+        uint32_t begin;
+        uint32_t count;
+    };
+
+    std::vector<Range> free; // sorted by begin, neighbours merged
+
+    void Reset(uint32_t units) {
+        free.clear();
+
+        if (units) {
+            free.push_back({ 0, units });
+        }
+    }
+
+    bool Take(uint32_t units, uint32_t& begin) {
+        for (size_t i = 0; i < free.size(); i++) {
+            if (free[i].count >= units) {
+                begin = free[i].begin;
+                free[i].begin += units;
+                free[i].count -= units;
+
+                if (!free[i].count) {
+                    free.erase(free.begin() + i);
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void Give(uint32_t begin, uint32_t units) {
+        std::vector<Range>::iterator it = std::lower_bound(free.begin(), free.end(), begin, [](const Range& r, uint32_t b) { return r.begin < b; });
+        it = free.insert(it, { begin, units });
+
+        if (it + 1 != free.end() && it->begin + it->count == (it + 1)->begin) {
+            it->count += (it + 1)->count;
+            free.erase(it + 1);
+        }
+
+        if (it != free.begin() && (it - 1)->begin + (it - 1)->count == it->begin) {
+            (it - 1)->count += it->count;
+            free.erase(it);
+        }
+    }
+};
+
+static HdPackSpace s_hdVertexSpace;
+static HdPackSpace s_hdIndexSpace;
+
+static bool HdGrassPackChanged(CVar*, const char*, const char* value, void*) {
+    if (!value || (strcmp(value, "0") != 0 && strcmp(value, "1") != 0)) {
+        return false;
+    }
+
+    CDetailDoodad::s_bPoolsDirty = 1;
+    return true;
+}
+
+static uint32_t HdPackUnits(uint32_t items) {
+    return (items + kHdPackUnit - 1) / kHdPackUnit;
+}
+
+// A pair in the free list holds no range, a pair a batch holds always holds one (placed by HdPackPlace).
+static void HdPackGiveBack(CGxBuf* buf, HdPackSpace& space) {
+    if (buf) {
+        space.Give(buf->m_index / (buf->m_itemSize * kHdPackUnit), HdPackUnits(buf->m_itemCount));
+    }
+}
+
+// Places the pair just taken from the free list on ranges that fit vertexCount / indexCount; false (nothing taken)
+// when the pools are full.
+static bool HdPackPlace(CGxBuf* vertexBuf, uint32_t vertexCount, CGxBuf* indexBuf, uint32_t indexCount) {
+    uint32_t vertexUnits = HdPackUnits(vertexCount ? vertexCount : 1);
+    uint32_t indexUnits = HdPackUnits(indexCount ? indexCount : 1);
+    uint32_t vertexBegin = 0;
+    uint32_t indexBegin = 0;
+
+    if (!s_hdVertexSpace.Take(vertexUnits, vertexBegin)) {
+        return false;
+    }
+
+    if (!s_hdIndexSpace.Take(indexUnits, indexBegin)) {
+        s_hdVertexSpace.Give(vertexBegin, vertexUnits);
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackIndexFull);
+        return false;
+    }
+
+    vertexBuf->m_itemCount = vertexUnits * kHdPackUnit;
+    vertexBuf->m_size = vertexBuf->m_itemCount * vertexBuf->m_itemSize;
+    vertexBuf->m_index = vertexBegin * kHdPackUnit * vertexBuf->m_itemSize;
+    indexBuf->m_itemCount = indexUnits * kHdPackUnit;
+    indexBuf->m_size = indexBuf->m_itemCount * indexBuf->m_itemSize;
+    indexBuf->m_index = indexBegin * kHdPackUnit * indexBuf->m_itemSize;
+    HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackVertices, vertexCount);
+    HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackIndices, indexCount);
+    HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackAcquires);
+    return true;
+}
+
+void HD::DetailDoodadBuffersFreed(CGxBuf* vertexBuf, CGxBuf* indexBuf) {
+    if (!s_hdPacked) {
+        return;
+    }
+
+    HdPackGiveBack(vertexBuf, s_hdVertexSpace);
+    HdPackGiveBack(indexBuf, s_hdIndexSpace);
+}
 
 // STATIC: 0x00D1C504
 TSGrowableArray<CGxBuf*> CDetailDoodad::s_freeGxBufs;
@@ -156,6 +315,31 @@ static void __stdcall BuildInstanceMatrix(C33Matrix& result, C33Matrix& rotation
 static void AcquireBuffers(uint32_t vertexCount, CGxBuf** vertexBuf, uint32_t indexCount, CGxBuf** indexBuf) {
     uint32_t count = CDetailDoodad::s_freeGxBufs.Count();
 
+    // HD: hdGrassPack, the pair is placed on ranges of its own size. Pools full: the grass longest off screen gives
+    // its buffers back first (the update list holds only off-screen grass while the visible grass is being drawn,
+    // oldest first); nothing left to give -> stream buffers as when no pair is left.
+    if (count && s_hdPacked) {
+        CDetailDoodadInst* oldest = CMap::s_detailDoodadUpdateList.Head();
+
+        while (!HdPackPlace(CDetailDoodad::s_freeGxBufs[count - 2], vertexCount, CDetailDoodad::s_freeGxBufs[count - 1], indexCount)) {
+            // m_age >= 2: not drawn this frame nor the last one (freeing bytes drawn this frame would copy the pool)
+            while (oldest && (oldest->m_age < 2 || !oldest->HasBatches())) {
+                oldest = CMap::s_detailDoodadUpdateList.Next(oldest);
+            }
+
+            if (!oldest) {
+                HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackFull);
+                count = 0;
+                break;
+            }
+
+            oldest->FreeBuffers(); // pushes its pairs on the free list: take the top pair again
+            oldest = CMap::s_detailDoodadUpdateList.Next(oldest);
+            count = CDetailDoodad::s_freeGxBufs.Count();
+            HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassPackEvicts);
+        }
+    }
+
     if (count) {
         *vertexBuf = CDetailDoodad::s_freeGxBufs[count - 2];
         *indexBuf = CDetailDoodad::s_freeGxBufs[count - 1];
@@ -168,6 +352,80 @@ static void AcquireBuffers(uint32_t vertexCount, CGxBuf** vertexBuf, uint32_t in
         *vertexBuf = nullptr;
         *indexBuf = nullptr;
     }
+}
+
+// HD: hdGrassBuffers. Acquire and fill the persistent buffers of every grass batch about to be drawn BEFORE
+// the first grass draw of the frame. The Vulkan device copies a whole dynamic pool (copy on write) when a lock
+// overlaps bytes a draw of this frame already bound, and with hundreds of batches it counts the pool as wholly
+// drawn: a fill between two draws (a chunk coming into view) then copied the large pool -- the camera stutter.
+// Stream buffers are left to Draw, as before.
+void HD::DetailDoodadPrepareBuffers() {
+    if (!s_hdGrassBuffers || s_hdGrassBuffers->m_intValue == 0) {
+        return;
+    }
+
+    HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::GrassFill);
+    int32_t budget = s_hdGrassFillBudget ? s_hdGrassFillBudget->m_intValue : 0;
+    s_hdFillsLeft = budget > 0 ? static_cast<uint32_t>(budget) : 0xFFFFFFFFu;
+
+    for (CDetailDoodadInst* inst = CWorldScene::sortTable.m_detailDoodadInstList.Head(); inst; inst = CWorldScene::sortTable.m_detailDoodadInstList.Next(inst)) {
+        for (uint32_t i = 0; i < kDetailDoodadBatches; i++) {
+            CDetailDoodadInstBatch& batch = inst->m_batches[i];
+
+            if (!batch.m_texture) {
+                continue;
+            }
+
+            if (HD::CataRenderPerf::Enabled()) {
+                bool mixed = false;
+
+                for (uint32_t j = 1; j < batch.m_adds.Count() && !mixed; j++) {
+                    mixed = batch.m_adds[j].m_doodadId != batch.m_adds[0].m_doodadId;
+                }
+
+                HD::CataRenderPerf::Add(mixed ? HD::CataRenderPerf::Counter::GrassMixedModels : HD::CataRenderPerf::Counter::GrassSingleModel);
+            }
+
+            bool needsFill = !batch.m_vertexBuf || batch.m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream
+                || !batch.m_vertexBuf->m_hasData || !batch.m_vertexBuf->m_valid || !batch.m_indexBuf->m_hasData || !batch.m_indexBuf->m_valid;
+
+            if (needsFill && !s_hdFillsLeft) {
+                HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassFillSkipped); // HD: hdGrassFillBudget
+                continue;
+            }
+
+            // A batch left on stream buffers by an earlier frame takes a freed pair here too, so that Draw
+            // never takes one (and fills it) between two draws.
+            if (!batch.m_vertexBuf || batch.m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream) {
+                if (!CDetailDoodad::s_freeGxBufs.Count()) {
+                    continue;
+                }
+
+                AcquireBuffers(batch.m_vertexCount, &batch.m_vertexBuf, batch.m_indexCount, &batch.m_indexBuf);
+            }
+
+            if (batch.m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream) {
+                continue;
+            }
+
+            if (needsFill && s_hdFillsLeft != 0xFFFFFFFFu) {
+                s_hdFillsLeft--;
+            }
+
+            if (!batch.m_vertexBuf->m_hasData || !batch.m_vertexBuf->m_valid) {
+                batch.FillVertices();
+            }
+
+            if (!batch.m_indexBuf->m_hasData || !batch.m_indexBuf->m_valid) {
+                batch.FillIndices();
+            }
+        }
+    }
+}
+
+uint32_t HD::DetailDoodadKeepFrames() {
+    int32_t frames = s_hdGrassKeep ? s_hdGrassKeep->m_intValue : 0;
+    return frames >= 20 && frames <= 10000 ? static_cast<uint32_t>(frames) : 0;
 }
 
 // VERIFY: c83ff776 auto
@@ -240,6 +498,7 @@ void CDetailDoodad::UpdateAlphaRampTexture(EGxTexCommand command, uint32_t width
 // VERIFY: c5224796 manual
 // OFFSET: 0x007B12B0
 void CDetailDoodadInstBatch::FillIndices() {
+    HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::GrassFill);
     uint16_t* indices = reinterpret_cast<uint16_t*>(g_theGxDevicePtr->BufLock(this->m_indexBuf));
     uint32_t index = 0;
     uint32_t base = 0;
@@ -377,6 +636,8 @@ void CDetailDoodadData::ModelLoadedCallback(CM2Model* model, void* arg) {
 // VERIFY: 69235ba2 manual
 // OFFSET: 0x007B1B50
 void CDetailDoodadInstBatch::FillVertices() {
+    HD::CataRenderPerf::Scope hdPerf(HD::CataRenderPerf::Stage::GrassFill);
+    HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassFills);
     CGxBuf* buf = this->m_vertexBuf;
     CGxVertexPNCT* vertex = reinterpret_cast<CGxVertexPNCT*>(g_theGxDevicePtr->BufLock(buf));
 
@@ -546,6 +807,22 @@ void CDetailDoodad::Initialize() {
     CDetailDoodad::s_gxIndexPool = nullptr;
     CDetailDoodad::s_bPoolsDirty = 1;
 
+    if (!s_hdGrassFillBudget) {
+        s_hdGrassFillBudget = CVar::Register("hdGrassFillBudget", "HD: grass batches filled per frame at most, near first (0 = no limit; with hdGrassBuffers)", 1, "60", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
+    if (!s_hdGrassPack) {
+        s_hdGrassPack = CVar::Register("hdGrassPack", "HD: grass buffers take only the size they use (more grass kept ready in the same memory), 0 = native fixed pairs", 1, "1", HdGrassPackChanged, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
+    if (!s_hdGrassKeep) {
+        s_hdGrassKeep = CVar::Register("hdGrassKeep", "HD: frames grass stays ready after leaving the view, 0 = native (10 buffers, 20 instances), 20..10000", 1, "600", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
+    if (!s_hdGrassBuffers) {
+        s_hdGrassBuffers = CVar::Register("hdGrassBuffers", "HD: persistent grass buffer pairs, 0 = native 128 (stream refills past that), 128..4096", 1, "1536", HdGrassBuffersChanged, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
     CDetailDoodad::s_bUseShaders = 1;
 
     if (!(CWorld::enables & Enable_PixelShaders)) {
@@ -626,49 +903,28 @@ void CDetailDoodad::UpdatePools() {
     s_vertexBufferSize = sizeof(CGxVertexPNCT) * vertexItems;
     s_indexBufferSize = sizeof(uint16_t) * indexItems;
 
-    // Not in the original binary: how many groups of 128 batches the grass in range needs. Up to 4 batches per
-    // 33-yard chunk, ~3 in practice, over the circle of the grass distance plus a chunk. (full: wowdecomp 666d04be)
-    const double kPi = 3.14159265358979;
-    const double chunk = 100.0 / 3.0;
-    const double groupBytes = 128.0 * (sizeof(CGxVertexPNCT) * vertexItems + sizeof(uint16_t) * indexItems);
-    const double budget = OptionCVars::Float(s_cvarGrassBufferMemory, 16.0f, 4096.0f, 256.0f) * 1048576.0;
-    const uint32_t affordableGroups = std::max<uint32_t>(1, static_cast<uint32_t>(budget / groupBytes));
-    // Grass density's copies near the player come out of the same budget first (GrassDensity.h).
-    const double denseReach = GrassDensity::MaxRadius() + chunk;
-    const double densePairs = 3.0 * kPi * denseReach * denseReach / (chunk * chunk) * (GrassDensity::MaxMultiplier() - 1.0);
-    const double plainPairs = std::max(128.0, affordableGroups * 128.0 - densePairs);
-    const float requested = CWorldParam::cvar_groundEffectDist ? CWorldParam::cvar_groundEffectDist->m_floatValue : CWorld::detailDoodadDist;
-    const float dist = std::max(0.0f, std::min(requested, static_cast<float>(chunk * std::sqrt(plainPairs / (3.0 * kPi)) - chunk)));
-    CWorld::detailDoodadDist = dist;
-    World::groundEffectDistValueSqr = dist * dist;
+    uint32_t pairs = HdGrassBufferPairs(); // HD: hdGrassBuffers (native 128)
+    CDetailDoodad::s_gxVertexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Vertex, GxPoolUsage_Dynamic, pairs * sizeof(CGxVertexPNCT) * vertexItems, GxPoolHintBit_Unk3, "CDetailDoodad_vtx");
+    bool hdPack = s_hdGrassPack && s_hdGrassPack->m_intValue != 0 && s_hdGrassBuffers && s_hdGrassBuffers->m_intValue != 0;
+    uint32_t indexScale = hdPack ? kHdPackIndexScale : 1; // HD: hdGrassPack
+    CDetailDoodad::s_gxIndexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Dynamic, indexScale * pairs * sizeof(uint16_t) * indexItems, GxPoolHintBit_Unk0, "CDetailDoodad_idx");
 
-    const double reach = dist + chunk;
-    const double wantedPairs = 3.0 * kPi * reach * reach / (chunk * chunk) + densePairs;
-    uint32_t groups = static_cast<uint32_t>(std::ceil(wantedPairs / 128.0));
-    groups = std::max<uint32_t>(1, std::min<uint32_t>(groups, affordableGroups));
+    // HD: hdGrassPack (only with hdGrassBuffers): more buffer objects over the same bytes, placed when acquired
+    s_hdPacked = hdPack;
+    uint32_t objects = s_hdPacked ? pairs * kHdPackObjects : pairs;
+    s_hdVertexSpace.Reset(s_hdPacked ? pairs * vertexItems / kHdPackUnit : 0);
+    s_hdIndexSpace.Reset(s_hdPacked ? indexScale * pairs * indexItems / kHdPackUnit : 0);
 
-    CDetailDoodad::s_freeGxBufs.Reserve(256 * groups, 0);
+    CDetailDoodad::s_freeGxBufs.Reserve(2 * objects, 0);
 
-    for (uint32_t g = 0; g < groups; g++) {
-        CGxPool* vertexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Vertex, GxPoolUsage_Dynamic, 128 * sizeof(CGxVertexPNCT) * vertexItems, GxPoolHintBit_Unk3, "CDetailDoodad_vtx");
-        CGxPool* indexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Dynamic, 128 * sizeof(uint16_t) * indexItems, GxPoolHintBit_Unk0, "CDetailDoodad_idx");
-
-        if (g == 0) {
-            CDetailDoodad::s_gxVertexPool = vertexPool;
-            CDetailDoodad::s_gxIndexPool = indexPool;
-        } else {
-            s_extraPools.push_back(vertexPool);
-            s_extraPools.push_back(indexPool);
-        }
-
-        for (uint32_t i = 0; i < 256; i += 2) {
-            *CDetailDoodad::s_freeGxBufs.New() = g_theGxDevicePtr->BufCreate(vertexPool, sizeof(CGxVertexPNCT), CDetailDoodad::s_vtxBufItems, sizeof(CGxVertexPNCT) * CDetailDoodad::s_vtxBufItems * (i >> 1));
-            *CDetailDoodad::s_freeGxBufs.New() = g_theGxDevicePtr->BufCreate(indexPool, sizeof(uint16_t), CDetailDoodad::s_idxBufItems, sizeof(uint16_t) * CDetailDoodad::s_idxBufItems * (i >> 1));
-            unk_D1C4E8 += 2;
-        }
+    for (uint32_t i = 0; i < 2 * objects; i += 2) {
+        uint32_t pair = s_hdPacked ? 0 : (i >> 1); // packed objects get their range when acquired
+        *CDetailDoodad::s_freeGxBufs.New() = g_theGxDevicePtr->BufCreate(CDetailDoodad::s_gxVertexPool, sizeof(CGxVertexPNCT), CDetailDoodad::s_vtxBufItems, sizeof(CGxVertexPNCT) * CDetailDoodad::s_vtxBufItems * pair);
+        *CDetailDoodad::s_freeGxBufs.New() = g_theGxDevicePtr->BufCreate(CDetailDoodad::s_gxIndexPool, sizeof(uint16_t), CDetailDoodad::s_idxBufItems, sizeof(uint16_t) * CDetailDoodad::s_idxBufItems * pair);
+        unk_D1C4E8 += 2;
     }
 
-    unk_D1C4DC = 256 * groups;
+    unk_D1C4DC = 2 * objects;
     CDetailDoodad::s_bPoolsDirty = 0;
 }
 
@@ -866,21 +1122,45 @@ void CDetailDoodadInstBatch::Draw() {
         return;
     }
 
-    if (!this->m_vertexBuf || this->m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream) {
-        AcquireBuffers(this->m_vertexCount, &this->m_vertexBuf, this->m_indexCount, &this->m_indexBuf);
+    // HD: hdGrassBuffers. DetailDoodadPrepareBuffers already handed out and filled the persistent pairs; a
+    // batch still without one draws from stream buffers, and a persistent pair is never filled here, after
+    // a draw of this frame (the Vulkan device would copy the whole dynamic pool). Native path otherwise.
+    bool hdPrepared = s_hdGrassBuffers && s_hdGrassBuffers->m_intValue != 0;
 
-        if (!this->m_vertexBuf) {
-            return;
+    if (!this->m_vertexBuf || this->m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream) {
+        if (hdPrepared && !s_hdFillsLeft) {
+            return; // HD: hdGrassFillBudget spent this frame, drawn once filled on a later one
+        }
+
+        if (hdPrepared && s_hdFillsLeft != 0xFFFFFFFFu) {
+            s_hdFillsLeft--;
+        }
+
+        if (hdPrepared) {
+            this->m_vertexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Vertex, sizeof(CGxVertexPNCT), this->m_vertexCount);
+            this->m_indexBuf = g_theGxDevicePtr->BufStream(GxPoolTarget_Index, sizeof(uint16_t), this->m_indexCount);
+        } else {
+            AcquireBuffers(this->m_vertexCount, &this->m_vertexBuf, this->m_indexCount, &this->m_indexBuf);
         }
     }
 
+    bool streamed = this->m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream;
+
     if (!this->m_vertexBuf->m_hasData || !this->m_vertexBuf->m_valid) {
+        if (hdPrepared && !streamed) {
+            return; // HD: lost since the prefill (device reset); filled before the draws of the next frame
+        }
+
         this->FillVertices();
     }
 
     GxPrimVertexPtr(this->m_vertexBuf, GxVBF_PNCT);
 
     if (!this->m_indexBuf->m_hasData || !this->m_indexBuf->m_valid) {
+        if (hdPrepared && !streamed) {
+            return;
+        }
+
         this->FillIndices();
     }
 
@@ -894,6 +1174,7 @@ void CDetailDoodadInstBatch::Draw() {
     batch.m_count = this->m_indexCount;
     batch.m_minIndex = 0;
     batch.m_maxIndex = static_cast<uint16_t>(this->m_vertexCount - 1);
+    HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassDraws);
     g_theGxDevicePtr->Draw(&batch, 1);
 }
 
@@ -950,6 +1231,9 @@ int32_t CDetailDoodad::LoadModel(uint32_t id) {
 // VERIFY: f62a81be manual
 // OFFSET: 0x007B3560
 void CDetailDoodadInst::Free() {
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Forget(this);
+#endif
     if (this->m_chunk) {
         this->m_chunk->m_detailDoodadInst = nullptr;
         this->m_chunk = nullptr;
@@ -963,6 +1247,9 @@ void CDetailDoodadInst::Free() {
 // VERIFY: 104e29d5 auto
 // OFFSET: 0x007B36B0
 void CDetailDoodadInst::DrawBatches() {
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Scope fsrGrass(this,this->m_chunk,false,false,0,nullptr,true);
+#endif
     for (uint32_t i = 0; i < kDetailDoodadBatches; i++) {
         if (this->m_batches[i].m_texture) {
             this->m_batches[i].Draw();
@@ -984,6 +1271,9 @@ CDetailDoodadInstBatch::CDetailDoodadInstBatch() {
 // VERIFY: 9e2e57b8 manual
 // OFFSET: 0x007B36E0
 CDetailDoodadInst::CDetailDoodadInst() {
+#ifdef WOWDECOMP_FSR
+    HD::Fsr::Rigid::Forget(this);
+#endif
     this->m_age = 0;
     this->m_densityLevel = 0;
     this->m_chunk = nullptr;

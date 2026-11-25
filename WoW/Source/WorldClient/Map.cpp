@@ -1,5 +1,9 @@
 #include <vector>
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
+#include "WoW/Source/WorldClient/HD/HdCataHorizonIndex.h"
+#include "WoW/Source/WorldClient/HD/HdCataWmoStreaming.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h"
+#include "WoW/Source/WorldClient/HD/HdDetailDoodad.h"
 #include "Map.h"
 #include "CoA/Source/Modules/CrashContext.h"
 #include "CoA/Source/Modules/Misc.h"
@@ -86,6 +90,7 @@
 #include "WoW/Source/WorldClient/WorldView.h"
 #include "WoW/Source/DB/Rec/GroundEffectTextureRec.h"
 #include "WoW/Source/WorldClient/WorldParam.h"
+#include "WoW/Source/WorldClient/HD/HdTerrain.h"
 #include "Engine/Source/Gx/Gx.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "WoW/Source/Game/GameClient/ProjectTex.h"
@@ -453,16 +458,15 @@ CGxShader* CMap::GetTerrainPixelShader(int32_t bigAlpha, int32_t layers, int32_t
             return CMap::pixelShader_Terrain1[index];
         }
 
-        case 1:
+        case 1: {
             if (g_theGxDevicePtr->Caps().m_shaderTargets[4] == 3 || g_theGxDevicePtr->Caps().m_shaderTargets[4] == 12) {
                 return CMap::pixelShader_Terrain2[16 * a5 + 8 * bigAlpha + 2 * layerIndex + a4];
             }
 
-            {
-                int32_t index = 48 * a5 + 24 * bigAlpha + 2 * layerIndex + a4;
-                HD::TerrainShader(CMap::pixelShader_Terrain3[index], HD::TerrainPixel3, index);
-                return CMap::pixelShader_Terrain3[index];
-            }
+            int32_t index = 48 * a5 + 24 * bigAlpha + 2 * layerIndex + a4; // HD
+            HD::TerrainShader(CMap::pixelShader_Terrain3[index], HD::TerrainPixel3, index);
+            return CMap::pixelShader_Terrain3[index];
+        }
 
         case 2:
         case 3: {
@@ -784,6 +788,7 @@ void CMap::Initialize() {
     }
 
     g_theGxDevicePtr->ShaderCreate(&CMap::pixelShader_TerrainSM, GxSh_Pixel, "Shaders\\Pixel", "TerrainSM", 1);
+    HD::TerrainShadersStart(); // HD: compile our terrain shaders (Forever lighting) in the background
 
     CMap::lowDetailIndexPool = g_theGxDevicePtr->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Dynamic, 0x1800, static_cast<EGxPoolHintBits>(0), "CMap::lowDetailIndexPool");
     CMap::lowDetailIndexBuf = g_theGxDevicePtr->BufCreate(CMap::lowDetailIndexPool, sizeof(uint16_t), 0xC00, 0);
@@ -1932,19 +1937,20 @@ void CMap::ProcessChunkLiquidUpdateList() {
 // OFFSET: 0x007B54A0
 void CMap::ProcessDetailDoodadUpdateList() {
     CDetailDoodadInst* inst = CMap::s_detailDoodadUpdateList.Head();
+    uint32_t keep = HD::DetailDoodadKeepFrames(); // HD: hdGrassKeep, 0 = native
+    uint32_t keepBuffers = keep ? keep : 10;
+    uint32_t keepInst = keep ? keep : 20;
 
     while (inst) {
         CDetailDoodadInst* next = CMap::s_detailDoodadUpdateList.Next(inst);
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GrassInsts); // HD: grass kept off screen
 
-        // Not in the original binary: 10 frames became CDetailDoodad::KeepFrames().
-        const uint32_t keep = CDetailDoodad::KeepFrames();
-
-        if (++inst->m_age > keep) {
+        if (++inst->m_age > keepBuffers) {
             if (inst->HasBatches()) {
                 inst->FreeBuffers();
             }
 
-            if (inst->m_age > keep + 10) {
+            if (inst->m_age > keepInst) {
                 CDetailDoodad::FreeInst(inst);
             }
         }
@@ -2136,6 +2142,7 @@ void CMap::PreUpdateAreas(bool addToScene) {
 // VERIFY: 11c34df4 manual
 // OFFSET: 0x007B5D00
 void CMap::PrepareMapObjDef(CMapObjDef* mapObjDef, CMapObj* mapObj) {
+    HD::CataHorizonIndex::BoundsEditScope hdBoundsEdit(mapObjDef);
     CAaBox bounds;
     mapObjDef->m_flags = static_cast<MapObjFlag>(mapObjDef->m_flags | 0x80);
     mapObj->GetBounds(mapObjDef->m_sphere);
@@ -2231,6 +2238,7 @@ uint32_t CMap::ComputeDoodadLoadProgress(CMapChunk* chunk, float* progress, uint
 // VERIFY: 61aca6d6 manual
 // OFFSET: 0x007B6110
 void CMap::PrepareMapObjDefs(bool addToScene) {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::WmoPrepare);
     int32_t waitLoad = 1;
 
     if (CMap::s_isStreamingMode || CMap::bPreload) {
@@ -2240,11 +2248,14 @@ void CMap::PrepareMapObjDefs(bool addToScene) {
     CMapObjDef* mapObjDef = CMap::mapObjDefHash.m_fulllist.Head();
 
     while (mapObjDef) {
+        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::WmoDefs);
         CMapObj* mapObj = mapObjDef->m_owner;
         CAaBox& defBox = mapObjDef->m_bbox;
 
-        if (CWorld::s_objectAreaOfInterest.b.x <= defBox.t.x && CWorld::s_objectAreaOfInterest.b.y <= defBox.t.y && CWorld::s_objectAreaOfInterest.b.z <= defBox.t.z && CWorld::s_objectAreaOfInterest.t.x >= defBox.b.x && CWorld::s_objectAreaOfInterest.t.y >= defBox.b.y && CWorld::s_objectAreaOfInterest.t.z >= defBox.b.z) {
-            if (waitLoad && !mapObj->m_isGroupLoaded) {
+        if (HD::CataWmoStreaming::Prepare(HD::CataWmoStreaming::Convert(defBox), CWorld::s_objectAreaOfInterest.b.x <= defBox.t.x && CWorld::s_objectAreaOfInterest.b.y <= defBox.t.y && CWorld::s_objectAreaOfInterest.b.z <= defBox.t.z && CWorld::s_objectAreaOfInterest.t.x >= defBox.b.x && CWorld::s_objectAreaOfInterest.t.y >= defBox.b.y && CWorld::s_objectAreaOfInterest.t.z >= defBox.b.z)) {
+            if (waitLoad && !mapObj->m_isGroupLoaded && HD::CataWmoStreaming::RootWait(HD::CataWmoStreaming::Convert(defBox))) {
+                HD::CataRenderPerf::Scope waitScope(HD::CataRenderPerf::Stage::RootWait);
+                HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::RootWaits);
                 mapObj->WaitLoad();
             }
 
@@ -2260,17 +2271,21 @@ void CMap::PrepareMapObjDefs(bool addToScene) {
         }
 
         for (CMapBaseObjLink* link = mapObjDef->m_mapObjDefGroupLinkList.Head(); link; link = mapObjDef->m_mapObjDefGroupLinkList.Next(link)) {
+            HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::WmoGroups);
             CMapObjDefGroup* defGroup = static_cast<CMapObjDefGroup*>(link->m_owner);
             CMapObjGroup* group = mapObj->GetGroup(defGroup->m_groupNum, 1);
             CAaBox& box = defGroup->m_bbox;
 
-            if (CWorld::s_objectAreaOfInterest.b.x <= box.t.x && CWorld::s_objectAreaOfInterest.b.y <= box.t.y && CWorld::s_objectAreaOfInterest.b.z <= box.t.z && CWorld::s_objectAreaOfInterest.t.x >= box.b.x && CWorld::s_objectAreaOfInterest.t.y >= box.b.y && CWorld::s_objectAreaOfInterest.t.z >= box.b.z) {
+            if (HD::CataWmoStreaming::Prepare(HD::CataWmoStreaming::Convert(box), CWorld::s_objectAreaOfInterest.b.x <= box.t.x && CWorld::s_objectAreaOfInterest.b.y <= box.t.y && CWorld::s_objectAreaOfInterest.b.z <= box.t.z && CWorld::s_objectAreaOfInterest.t.x >= box.b.x && CWorld::s_objectAreaOfInterest.t.y >= box.b.y && CWorld::s_objectAreaOfInterest.t.z >= box.b.z)) {
                 if (!(group->m_unkLoadedFlag & 1)) {
                     if (!group->m_asyncObjPtr) {
+                        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::AsyncReads);
                         mapObj->ReadGroup(defGroup->m_groupNum);
                     }
 
-                    if (waitLoad && CWorld::s_groupAreaOfInterest.b.x <= box.t.x && CWorld::s_groupAreaOfInterest.b.y <= box.t.y && CWorld::s_groupAreaOfInterest.b.z <= box.t.z && CWorld::s_groupAreaOfInterest.t.x >= box.b.x && CWorld::s_groupAreaOfInterest.t.y >= box.b.y && CWorld::s_groupAreaOfInterest.t.z >= box.b.z) {
+                    if (waitLoad && HD::CataWmoStreaming::GroupWait(HD::CataWmoStreaming::Convert(box), CWorld::s_groupAreaOfInterest.b.x <= box.t.x && CWorld::s_groupAreaOfInterest.b.y <= box.t.y && CWorld::s_groupAreaOfInterest.b.z <= box.t.z && CWorld::s_groupAreaOfInterest.t.x >= box.b.x && CWorld::s_groupAreaOfInterest.t.y >= box.b.y && CWorld::s_groupAreaOfInterest.t.z >= box.b.z)) {
+                        HD::CataRenderPerf::Scope waitScope(HD::CataRenderPerf::Stage::GroupWait);
+                        HD::CataRenderPerf::Add(HD::CataRenderPerf::Counter::GroupWaits);
                         mapObj->WaitLoadGroup(defGroup->m_groupNum);
                     }
                 }
@@ -2330,6 +2345,7 @@ void CMap::PrepareMapObjDefs(bool addToScene) {
 // VERIFY: 6908aa4f manual
 // OFFSET: 0x007B6B00
 void CMap::PrepareUpdate(bool addToScene) {
+    HD::CataRenderPerf::Scope hdPerfScope(HD::CataRenderPerf::Stage::PrepareMap);
     if (CWorld::status.m_chunksChanged) {
         CMap::PurgeMaps();
     }
