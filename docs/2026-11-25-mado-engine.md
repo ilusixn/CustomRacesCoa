@@ -56,3 +56,12 @@ Still to do:
 
 - `Azeroth.Remastered-2026-11-24-BRUME1-English-v1.0.4.zip` is public at Shotboom12/Mados-Azeroth-Remastered, release v1.0.4 (457 MB).
 - Translated set: 2219 records in `manifest.txt` (1034 vconst=64, 1187 vconst=256); vertex 442 MB, pixel 588 MB, cata 4 MB.
+
+## Gaps found 2026-11-25
+
+- Grass wind: Mado's `HdGrassWind` has one wind plus parting around 8 units. Esteria's (Living Azeroth) also had per-plant
+  wind classes (`GrassWindClassOf`, `DetailDoodadBatchConstants`), `hdGrassWindFollowWorld` (grass follows `LivingWind`)
+  and `hdGrassReactUnits`/`UnitScale`/`MountedScale`. Port them into Mado's grass shader; needs our translator (new HLSL md5).
+- Register file: wxl reads 256 vertex rows (`gx::kVsConstRegisters`), CGxDevice keeps 1024 for retail races.
+- DLSS: Mado ships `DLSS/nvngx_dlss.dll` (upscaling); our build has `WOWDECOMP_DLSS` off for want of the SDK. DLSS frame
+  generation would need Streamline; FSR 3.1 frame generation already runs on NVIDIA cards.
