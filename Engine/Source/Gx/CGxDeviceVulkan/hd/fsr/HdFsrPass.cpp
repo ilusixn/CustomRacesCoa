@@ -500,6 +500,8 @@ void BeforeWorld() {
 
     VkFormat format{};
     VkExtent2D native{};
+    // CoA64: CoA draws nothing before the world, so the frame opens here rather than at the world's first draw.
+    if (!present::FrameOpen()) present::EnsureFrame();
     if (present::WorldTargetActive() || !present::FrameOpen() || !present::BackBufferInfo(format, native)) {
         if (present::WorldTargetActive()) ++s_why.active; else if (!present::FrameOpen()) ++s_why.closed; else ++s_why.noBack;
         jitter::SetFsrSample(false, 0, 0);   // no world target this frame: no FSR sample either
