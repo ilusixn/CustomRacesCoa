@@ -1,6 +1,11 @@
+#include <cmath>
 #include <cstdarg>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#if defined(WOWDECOMP_VULKAN)
+#include <windows.h>
+#endif
 #include "Engine/Source/Gx/Buffer.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxPool.h"
@@ -120,6 +125,39 @@ static void (*s_drawListPreprocess[GxuSorts_Last])(GxDrawListEntry*, const C3Vec
 // STATIC: 0x00AD88B0
 static int (*s_drawListSorters[GxuSorts_Last])(const void*, const void*) = { DrawListSorterB2F, DrawListSorterVtxStream };
 
+#if defined(WOWDECOMP_VULKAN)
+// CoA64: what Mado's launcher script does: with FSR or DLSS on, the texture mip bias follows the render scale
+// (AMD: log2(render / display) - 1). An explicit WXL_VK_MIP_BIAS wins.
+static void VulkanMipBiasFromConfig() {
+    char have[16];
+    if (GetEnvironmentVariableA("WXL_VK_MIP_BIAS", have, sizeof(have))) {
+        return;
+    }
+    FILE* file = fopen("WTF\\Config.wtf", "rb");
+    if (!file) {
+        return;
+    }
+    int quality = 1;
+    bool upscaler = false;
+    char line[512];
+    while (fgets(line, sizeof(line), file)) {
+        int value = 0;
+        if (sscanf(line, "SET hdFSRQuality \"%d\"", &value) == 1) quality = value;
+        else if (sscanf(line, "SET hdFSR \"%d\"", &value) == 1 && value == 1) upscaler = true;
+        else if (sscanf(line, "SET hdDLSS \"%d\"", &value) == 1 && value == 1) upscaler = true;
+    }
+    fclose(file);
+    if (!upscaler) {
+        return;
+    }
+    static const double kScale[4] = { 1.0, 1.5, 1.7, 2.0 };
+    const double bias = std::log2(1.0 / kScale[quality >= 0 && quality <= 3 ? quality : 1]) - 1.0;
+    char text[32];
+    snprintf(text, sizeof(text), "%.2f", bias);
+    SetEnvironmentVariableA("WXL_VK_MIP_BIAS", text);
+}
+#endif
+
 // VERIFY: 0b88acbc auto
 // OFFSET: 0x008C8DE0
 EGxApi GxDefaultApi() {
@@ -214,6 +252,7 @@ CGxDevice* CreateGxDevice(EGxApi api, GxWindowProc windowProc, const CGxFormat& 
 #if defined(WOWDECOMP_VULKAN)
         // HD: Vulkan backend. If it cannot start, the client starts on D3D9 instead of failing.
         case GxApi_Vulkan:
+            VulkanMipBiasFromConfig();
             device = CreateCGxDeviceVulkan();
             g_theGxDevicePtr = device;
 
