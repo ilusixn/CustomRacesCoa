@@ -6,6 +6,7 @@
 #include "vulkan/DeviceCaps.hpp"
 #include "vulkan/Loader.hpp"
 #include "vulkan/Manifest.hpp"
+#include "shaders/Translated.hpp"
 #include "vulkan/Memory.hpp"
 #include "vulkan/Pipelines.hpp"
 #include "draw/Cmd.hpp"
@@ -638,6 +639,13 @@ bool HdGpuSceneDevReady()
             char name[64];
             std::snprintf(name, sizeof name, "%s:%u", family, perm);
             const manifest::Record* r = manifest::ByName(name, manifest::Kind::Vertex);
+            // CoA64: a CoA module answering this name (manifest-coa.txt) has no .gpus twin, so its groups would vanish.
+            const manifest::Record* live = wxlvk::shaders::translated::Resolve(name, false);
+            if (live && live != r)
+            {
+                wxl::ScriptMgr::Log(WXL_LOG_WARN, "vulkan: voie B2: %s is a CoA module without GPU twins; off", name);
+                return false;
+            }
             if (!r || r->vconst != wxlvk::draw::Cmd::kVertexRegsHigh || r->bones[0] == '\0') continue;
             const size_t n = std::strlen(r->bones);
             if (n < 10 || std::strcmp(r->bones + n - 10, ".bones.spv") != 0) return false;
