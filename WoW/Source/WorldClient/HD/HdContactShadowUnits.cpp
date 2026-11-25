@@ -1,10 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdContactShadowUnits.cpp: the characters near the camera, kept out of the contact shadows. Apart
-// from HdContactShadow.cpp so that file needs none of the game's object headers.
+// HD: Waystone HD contact shadows: the characters (units) near the camera, kept out of the contact shadows
+// (HdContactShadow.h). Apart from HdContactShadow.cpp so that file needs none of the game's object headers.
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h"
-
 #include "Engine/Source/Tempest/C3Vector.h"
-#include "WoW/Source/Object/ObjectClient/Object_C.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
 #include "WoW/Source/Ui/WorldFrame.h"
 
@@ -17,14 +14,14 @@ namespace {
         C3Vector camera;
     };
 
-    // Keeps the max units nearest to the camera.
+    // keeps the max units nearest to the camera
     int32_t EnumUnit(WOWGUID guid, void* param) {
         Gather& g = *static_cast<Gather*>(param);
-        CGObject_C* object = ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__);
+        CGObject_C* object = ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__);
         if (!object) return 1;
         C3Vector pos = object->GetPosition();
         float height = object->m_height * object->m_scale;
-        if (!(height > 0.1f) || height > 40.0f) height = 2.0f;  // model not loaded yet: a person's size
+        if (!(height > 0.1f) || height > 40.0f) height = 2.0f; // model not loaded yet: a person's size
         float x = pos.x - g.camera.x, y = pos.y - g.camera.y, z = pos.z - g.camera.z;
         float d2 = x * x + y * y + z * z;
         int slot = g.count;

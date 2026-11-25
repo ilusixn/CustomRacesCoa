@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdWaterWaves.cpp on Vulkan: the donor's spectrum and CPU FFT unchanged, the textures GxEffects ones.
 #include "WoW/Source/WorldClient/HD/HdWaterWaves.h"
 #include <algorithm>
 #include <cmath>
@@ -9,9 +7,9 @@
 #include <map>
 #include <vector>
 #include <windows.h>
+#include <d3d9.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/Types.h"
-#include "Engine/Source/Gx/GxEffects.h"
 #include "Engine/Source/Os/TimeManager.h"
 
 namespace {
@@ -40,7 +38,7 @@ namespace {
         float size;
         std::vector<Complex> h0;           // h0(k), kN x kN, index (m + kN/2) * kN + (n + kN/2)
         std::vector<float> omega;          // dispersion w(k)
-        GxEffects::Texture* texture;
+        IDirect3DTexture9* texture;
     };
 
     struct WaveType {
@@ -55,8 +53,7 @@ namespace {
     std::map<int32_t, WaveType*> s_waves;               // Forever liquid type -> spectra and textures
     bool s_loaded = false;
     WaveType* s_current = nullptr;
-    GxEffects::Texture* s_calm = nullptr;   // 1 x 1: slopes 0, height 0, Jacobian 1 (for unused cascades)
-    GxEffects::Device* s_device = nullptr;  // the device the textures belong to
+    IDirect3DTexture9* s_calm = nullptr;   // 1 x 1: slopes 0, height 0, Jacobian 1 (for unused cascades)
 
     CVar* s_enabled = nullptr;
     CVar* s_scale = nullptr;
@@ -325,19 +322,34 @@ namespace {
         }
     }
 
-    // The cascade's texture for this update: every mip level (box filter of the wrapping tile) as half floats, made new each
-    // time (the old one goes when the GPU is done with it).
-    bool Upload(GxEffects::Device* device, Cascade& c, const std::vector<float>& level0) {
-        std::vector<std::vector<uint16_t> > levels;
+    bool Upload(IDirect3DDevice9* device, Cascade& c, const std::vector<float>& level0) {
+        if (!c.texture) {
+            if (FAILED(device->CreateTexture(kN, kN, kLevels, 0, D3DFMT_A16B16G16R16F, D3DPOOL_MANAGED, &c.texture, nullptr)) || !c.texture) {
+                c.texture = nullptr;
+                return false;
+            }
+        }
         std::vector<float> cur = level0;
         int32_t size = kN;
         for (int32_t level = 0; level < kLevels; level++) {
-            std::vector<uint16_t> texels(static_cast<size_t>(size) * size * 4);
-            for (size_t i = 0; i < texels.size(); i++) texels[i] = Half(cur[i]);  // RGBA16F memory order: r, g, b, a
-            levels.push_back(texels);
+            D3DLOCKED_RECT rect;
+            if (FAILED(c.texture->LockRect(level, &rect, nullptr, 0))) return false;
+            for (int32_t y = 0; y < size; y++) {
+                uint16_t* row = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(rect.pBits) + y * rect.Pitch);
+                for (int32_t x = 0; x < size; x++) {
+                    const float* v = &cur[(y * size + x) * 4];
+                    // A16B16G16R16F memory order: r, g, b, a
+                    row[x * 4 + 0] = Half(v[0]);
+                    row[x * 4 + 1] = Half(v[1]);
+                    row[x * 4 + 2] = Half(v[2]);
+                    row[x * 4 + 3] = Half(v[3]);
+                }
+            }
+            c.texture->UnlockRect(level);
             if (size == 1) break;
+            // next mip: box filter (wrapping tile, even size)
             int32_t half = size / 2;
-            std::vector<float> next(static_cast<size_t>(half) * half * 4);
+            std::vector<float> next(half * half * 4);
             for (int32_t y = 0; y < half; y++) {
                 for (int32_t x = 0; x < half; x++) {
                     for (int32_t ch = 0; ch < 4; ch++) {
@@ -349,12 +361,6 @@ namespace {
             cur.swap(next);
             size = half;
         }
-        const void* pointers[kLevels] = {};
-        for (size_t i = 0; i < levels.size(); i++) pointers[i] = levels[i].data();
-        GxEffects::Texture* made = device->CreateFilled(kN, kN, static_cast<uint32_t>(levels.size()), GxEffects::Format::RGBA16F, pointers);
-        if (!made) return false;
-        if (c.texture) device->Destroy(c.texture);
-        c.texture = made;
         return true;
     }
 
@@ -393,20 +399,16 @@ namespace {
 
     void Free(WaveType* w) {
         for (int32_t i = 0; i < kMaxTiles; i++) {
-            if (w->cascades[i].texture && s_device) s_device->Destroy(w->cascades[i].texture);
+            if (w->cascades[i].texture) w->cascades[i].texture->Release();
         }
         delete w;
     }
 }
 
-bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
+bool HD::WaterWavesUpdate(IDirect3DDevice9* device, int32_t pbrType) {
     RegisterCVars();
     s_current = nullptr;
     if (!device || !WaterWavesEnabled()) return false;
-    if (device != s_device) {
-        WaterWavesRelease();  // a new device: what the old one made is gone with it
-        s_device = device;
-    }
     Load();
     float heading = HeadingRadians();
     WaveType*& w = s_waves[pbrType];
@@ -417,10 +419,18 @@ bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
     if (!w) w = Build(pbrType, heading);
     if (w->count == 0) return false;
     if (!s_calm) {
-        const uint16_t texel[4] = { 0, 0, 0, Half(1.0f) };
-        const void* level = texel;
-        s_calm = device->CreateFilled(1, 1, 1, GxEffects::Format::RGBA16F, &level);
-        if (!s_calm) return false;
+        if (FAILED(device->CreateTexture(1, 1, 1, 0, D3DFMT_A16B16G16R16F, D3DPOOL_MANAGED, &s_calm, nullptr)) || !s_calm) {
+            s_calm = nullptr;
+            return false;
+        }
+        D3DLOCKED_RECT rect;
+        if (FAILED(s_calm->LockRect(0, &rect, nullptr, 0))) return false;
+        uint16_t* texel = static_cast<uint16_t*>(rect.pBits);
+        texel[0] = 0;
+        texel[1] = 0;
+        texel[2] = 0;
+        texel[3] = Half(1.0f);
+        s_calm->UnlockRect(0);
     }
     uint32_t now = OsGetAsyncTimeMs();
     // at most every 8 ms (several water draws in one frame share one update)
@@ -438,7 +448,7 @@ bool HD::WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType) {
     return true;
 }
 
-GxEffects::Texture* HD::WaterWavesTexture(int32_t cascade) {
+IDirect3DTexture9* HD::WaterWavesTexture(int32_t cascade) {
     if (!s_current || cascade < 0 || cascade >= s_current->count) return s_calm;
     return s_current->cascades[cascade].texture;
 }
@@ -462,11 +472,11 @@ bool HD::WaterWavesEnabled() {
 }
 
 void HD::WaterWavesRelease() {
+    // managed textures survive a device reset, but the device itself may be going away: drop them all
     for (std::map<int32_t, WaveType*>::iterator it = s_waves.begin(); it != s_waves.end(); ++it) {
         if (it->second) Free(it->second);
     }
     s_waves.clear();
     s_current = nullptr;
-    if (s_calm && s_device) s_device->Destroy(s_calm);
-    s_calm = nullptr;
+    if (s_calm) { s_calm->Release(); s_calm = nullptr; }
 }

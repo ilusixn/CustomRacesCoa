@@ -557,7 +557,8 @@ void CGxDevice::ICursorDraw() {
     float top = 1.0f - static_cast<float>(y - this->m_cursorHotspotY) * invHeight;
     float bottom = 1.0f - static_cast<float>(y - this->m_cursorHotspotY + 32) * invHeight;
 
-    if (this->m_api == GxApi_D3d9 || this->m_api == GxApi_D3d9Ex) {
+    // HD: the Vulkan device reproduces D3D9's pixel centres, so the cursor keeps D3D9's half-pixel shift.
+    if (this->m_api == GxApi_D3d9 || this->m_api == GxApi_D3d9Ex || this->m_api == GxApi_Vulkan) {
         left -= invWidth * 0.5f;
         right -= invWidth * 0.5f;
         top += invHeight * 0.5f;
@@ -1686,6 +1687,33 @@ void CGxDevice::DeviceCreatePools() {
     this->m_indexPool = this->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Stream, s_streamIndexPoolSize, GxPoolHintBit_Unk3, "Stream_idx");
 }
 
+// HD: with a file named hd_dump_shaders next to the exe, every shader the client loads is appended to
+// hd_shader_dump.bin ("HDSH", name length, file name, permutation, code size, D3D bytecode) so the HD passes can
+// be written against the original shaders. Local study only, never shared.
+static void HdDumpShaders(const char* filename, CGxShader** shaders, uint32_t permutations) {
+    static int32_t enabled = -1;
+    if (enabled < 0) {
+        FILE* flag = fopen("hd_dump_shaders", "rb");
+        enabled = flag != nullptr;
+        if (flag) fclose(flag);
+    }
+    if (!enabled) return;
+
+    FILE* out = fopen("hd_shader_dump.bin", "ab");
+    if (!out) return;
+    uint32_t nameLength = static_cast<uint32_t>(strlen(filename));
+    for (uint32_t i = 0; i < permutations; i++) {
+        uint32_t size = shaders[i]->m_code.Count();
+        fwrite("HDSH", 1, 4, out);
+        fwrite(&nameLength, 4, 1, out);
+        fwrite(filename, 1, nameLength, out);
+        fwrite(&i, 4, 1, out);
+        fwrite(&size, 4, 1, out);
+        if (size) fwrite(shaders[i]->m_code.m_data, 1, size, out);
+    }
+    fclose(out);
+}
+
 // VERIFY: 3ce50085 manual
 // OFFSET: 0x00684970
 void CGxDevice::IShaderLoad(CGxShader** shaders, EGxShTarget target, const char* path, const char* name, uint32_t permutations) {
@@ -1724,6 +1752,8 @@ void CGxDevice::IShaderLoad(CGxShader** shaders, EGxShTarget target, const char*
                         shaders[i]->m_loaded = 0;
                         shaders[i]->unused_0034 = 0;
                     }
+
+                    HdDumpShaders(filename, shaders, permutations); // HD: shader dump for study
 
                     profile = 0;
                 }

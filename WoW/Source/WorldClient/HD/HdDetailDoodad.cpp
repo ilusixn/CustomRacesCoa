@@ -1,30 +1,22 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdDetailDoodad.cpp: its grass shaders, the 3.3.5 DetailDoodad shaders rewritten in HLSL with WoW
-// Forever's grass lighting (the terrain's) and grass wind (HdGrassWind.h), the HLSL below unchanged, compiled at
-// start-up by the system's d3dcompiler_47 and swapped into the client's 14 grass CGxShaders (HdShaderSwap.h) when the
-// Vulkan backend has their translated modules. Only with visuals 2. Not ported: the donor's hdGrassBuffers / hdGrassKeep
-// (when the client fills and keeps its grass buffers: performance, not the look).
 #include "WoW/Source/WorldClient/HD/HdDetailDoodad.h"
-
-#include <windows.h>
-#include <d3dcompiler.h>
-
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <thread>
 #include <vector>
-
+#include <windows.h>
+#include <d3d9.h>
+#include <d3dcompiler.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
+#include "Engine/Source/Gx/Types.h"
+#include "WoW/Source/WorldClient/HD/HdGxShader.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
-#include "WoW/Source/Ui/OptionCVars.h"
-#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/DetailDoodad.h"
 #include "WoW/Source/WorldClient/HD/HdGrassWind.h"
-#include "WoW/Source/WorldClient/HD/HdShaderSwap.h"
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
 
 namespace {
@@ -69,11 +61,7 @@ float4 cWind2         : register(c55);  // HD: x = 1 / radius, y = radius, z = 1
 float4 cWind3         : register(c56);  // HD: wave 1: xy = direction * amplitude, zw = direction * 2 pi / wavelength
 float4 cWind4         : register(c57);  // HD: wave 2, same
 float4 cWind5         : register(c58);  // HD: x = anchor, y = 1 / (1 - anchor), z = variance, w = distance fade
-float4 cActor[8]      : register(c60);  // grass parts around these: xyz = relative to the chunk corner, w = 1 / radius (huge = none)
-float4 cBatch         : register(c68);  // this batch's plant: x = wind scale, y = push scale, z = V where the bend starts, w = 1 / (tip V - that)
 float4 cWind6         : register(c59);  // HD: x = wave 2 phase at the chunk corner, y = phase spread, z = lean, w = 1 on
-float4 cGridInfo      : register(c69);  // HD: xy = this chunk's corner relative to the wind grid's origin (yd), z = 1 / spacing, w = 1 when the grid is on
-float4 cGrid[64]      : register(c100); // HD: x = the world wind's strength at each of the 8 x 8 samples (row = world y, column = world x)
 
 #if POINT_LIGHTS
 // point light i at view position vp, normal n (3.3.5: light direction normalised, n not; 1 / (k0 + k1 d + k2 d^2))
@@ -91,11 +79,10 @@ float3 PointLight(int i, float3 vp, float3 n)
 #endif
 
 // HD: world-plane offset of a grass vertex (position lp in the chunk, uv, view depth): wind + parting around the
-// player and the units near it. By default uv.y is 1 at the foot of the blade and 0 at its tip, so the foot stays put
-// on any slope; cBatch maps V to the bend for this batch's plant (GroundEffectDoodadWind.cdbc can set it).
+// player. uv.y is 1 at the foot of the blade and 0 at its tip, so the foot stays put on any slope.
 float2 GrassOffset(float3 lp, float2 uv, float depth)
 {
-    float blade = saturate((uv.y - cBatch.z) * cBatch.w);
+    float blade = saturate((1.0 - uv.y - cWind5.x) * cWind5.y);
     float w = blade * blade / (1.0 + abs(depth) * cWind5.w);
     float2 seed = lp.xy + cWind0.xy;
     float h = frac(seed.x * 0.737 + seed.y * 1.311);
@@ -103,27 +90,14 @@ float2 GrassOffset(float3 lp, float2 uv, float depth)
     float j = h * cWind6.y;
     float s1 = sin(dot(lp.xy, cWind3.zw) + j + cWind0.w) + cWind6.z;
     float s2 = sin(dot(lp.xy, cWind4.zw) + j + cWind6.x);
-    // the world wind where this blade stands: the grid's samples, bilinear, the edge's beyond it
-    float place = 1.0;
-    [branch] if (cGridInfo.w > 0.5) {
-        float2 g = clamp((lp.xy + cGridInfo.xy) * cGridInfo.z, 0.0, 6.999);
-        float2 gf = frac(g);
-        int gi = (int)g.x + 8 * (int)g.y;
-        float a0 = lerp(cGrid[gi].x, cGrid[gi + 1].x, gf.x);
-        float a1 = lerp(cGrid[gi + 8].x, cGrid[gi + 9].x, gf.x);
-        place = lerp(a0, a1, gf.y);
-    }
-    float2 offset = (cWind3.xy * s1 + cWind4.xy * s2) * (w * amp * cBatch.x * place);
+    float2 offset = (cWind3.xy * s1 + cWind4.xy * s2) * (w * amp);
 
-    [unroll] for (int a = 0; a < 8; a++) {
-        float2 d = lp.xy - cActor[a].xy;
-        float dist = sqrt(dot(d, d) + 0.001);
-        float high = saturate((lp.z - cActor[a].z - cWind2.w) * cWind2.z);
-        // x blade: on a slope uphill of the unit the foot of the blade would be "high" too, it must not move
-        float push = cWind1.w * cBatch.y * (1.0 - saturate(dist * cActor[a].w)) * high * blade;
-        offset += d * (push / dist);
-    }
-    return offset;
+    float2 d = lp.xy - cWind1.xy;
+    float dist = sqrt(dot(d, d) + 0.001);
+    float high = saturate((lp.z - cWind1.z - cWind2.w) * cWind2.z);
+    // x blade: on a slope uphill of the player the foot of the blade would be "high" too, it must not move
+    float push = cWind1.w * (1.0 - saturate(dist * cWind2.x)) * high * blade;
+    return offset + d * (push / dist);
 }
 
 void main(
@@ -224,10 +198,10 @@ void main(
 //   bands; PCF 1 = hardware depth compare (D24) instead of the R32F manual compare.
 // COLOR0.w is the baked terrain shadow (0 or 1), COLOR1.x the distance fade (alpha), COLOR1.yzw comes from the HD
 // vertex shader: the sun's light (Forever lighting only).
-// With c16.x = 0 it computes exactly what the 3.3.5 shader does: the shadow S darkens the whole light to 70%.
-// With c16.x = 1 (Forever lighting, detaildoodad.bls) the sun is cut fully by the shadow, the baked terrain shadow
+// With c15.x = 0 it computes exactly what the 3.3.5 shader does: the shadow S darkens the whole light to 70%.
+// With c15.x = 1 (Forever lighting, detaildoodad.bls) the sun is cut fully by the shadow, the baked terrain shadow
 // included, and the ambient (COLOR0) is left alone: light = saturate(COLOR0 + COLOR1.yzw * min(S, baked)).
-// c16.y = 1 is the test view: only the sun after the shadow.
+// c15.y = 1 is the test view: only the sun after the shadow.
 #ifndef SHADOW
 #define SHADOW 0
 #endif
@@ -239,8 +213,7 @@ float4 cFogColor     : register(c2);   // rgb = fog colour
 float4 cCutoff       : register(c3);   // view-space plane: past it the shadow fades out
 float4 cSunDirView   : register(c4);   // view-space sun direction (shadow facing term)
 float4 cPcfOffset[8] : register(c5);   // xy = PCF tap offsets in shadow-map UV (c5..c12)
-float4 cHdPs         : register(c16);  // HD: x = 1 Forever lighting, y = 1 test view, z = sun kept in shadow
-// (not c15: the Vulkan backend overwrites pixel c14 and c15 with its fixed-function fog at every draw)
+float4 cHdPs         : register(c15);  // HD: x = 1 Forever lighting, y = 1 test view
 
 sampler2D sTex0      : register(s0);
 #if SHADOW >= 1
@@ -381,8 +354,7 @@ void main(
     // HD: Forever: the shadow takes only the sun, the baked terrain shadow too; the ambient stays whole
     float sun = min(S, iColor.w);
     [branch] if (cHdPs.x > 0.5) {
-        // HD: c16.z of the sun stays in shadow (hdGrassShadow): the ambient alone leaves grass near-black under trees
-        light = saturate(iColor.xyz + iColor2.yzw * (sun + (1.0 - sun) * cHdPs.z));
+        light = saturate(iColor.xyz + iColor2.yzw * sun);
     }
 
     // ---- combine (3.3.5: texture x light, the vertex colour already holds the x2; then the fog)
@@ -404,20 +376,31 @@ void main(
     enum { StateIdle, StateCompiling, StateReady, StateFailed };
 
     std::atomic<int32_t> s_state(StateIdle);
-    std::vector<uint8_t> s_vertexCode[kVertexSlots];  // written by the compile thread before s_state = StateReady
+    std::vector<uint8_t> s_vertexCode[kVertexSlots]; // written by the compile thread before s_state = StateReady
     std::vector<uint8_t> s_pixelCode[kPixelSlots];
-    char s_threadInfo[260] = "";   // written by the compile thread before s_state changes to Ready/Failed
-    char s_refusedInfo[200] = "";  // a grass shader we cannot replace: then none is replaced this run (all or nothing)
-    int32_t s_inUse = 0;           // shaders holding our code right now (shown in hdGrassInfo)
-    bool s_ours = false;           // all 14 grass shaders hold our code (vertex constants are needed)
-    float s_vertexConstants[76];   // c49..c52 for this frame (DetailDoodadShaders), c53..c67 grass wind and units per chunk
-    char s_shownInfo[500] = "";
+    char s_threadInfo[260] = "";             // written by the compile thread before s_state changes to Ready/Failed
+    char s_refusedInfo[200] = "";            // a grass shader we cannot replace: then none is replaced (all or nothing)
+    int32_t s_shownState = -1;
+    int32_t s_inUse = 0;                     // shaders holding our code right now (shown in hdGrassInfo)
+    bool s_ours = false;                     // all 14 grass shaders hold our code (vertex constants are needed)
+    float s_vertexConstants[44];             // c49..c52 for this frame (DetailDoodadShaders), HD: c53..c59 grass wind per chunk
 
-    std::map<CGxShader*, std::vector<uint8_t>> s_original;  // Blizzard's code of each shader we changed
+    std::map<CGxShader*, std::vector<uint8_t> > s_original; // Blizzard's code of each shader we changed
+    struct Retired { IUnknown* object; ULONGLONG time; };
+    std::vector<Retired> s_retired;          // D3D shaders we replaced, released a little later (may still be bound)
 
     CVar* s_light = nullptr;
     CVar* s_info = nullptr;
-    CVar* s_shadow = nullptr;
+
+    void RegisterCVars() {
+        static bool registered = false;
+        if (registered) return;
+        registered = true;
+        HD::ShaderCVars(); // HD: hdShaderDump
+        s_light = CVar::Register("hdGrassLight", "HD: 1 = WoW Forever lighting on grass, 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_info = CVar::Register("hdGrassInfo", "HD: hdGrassLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        HD::GrassWindRegister(); // HD: grass wind cvars
+    }
 
     void SetMacro(D3D_SHADER_MACRO* macros, int32_t i, const char* name, int32_t value, char (*values)[4]) {
         snprintf(values[i], 4, "%d", value);
@@ -425,14 +408,12 @@ void main(
         macros[i].Definition = values[i];
     }
 
-    bool Compile(D3DCompileFn compile, const char* source, const char* name, const D3D_SHADER_MACRO* macros, const char* profile,
-                 std::vector<uint8_t>& out, const char* what, int32_t index) {
+    bool Compile(D3DCompileFn compile, const char* source, const char* name, const D3D_SHADER_MACRO* macros, const char* profile, std::vector<uint8_t>& out, const char* what, int32_t index) {
         ID3DBlob* code = nullptr;
         ID3DBlob* errors = nullptr;
         HRESULT hr = compile(source, strlen(source), name, macros, nullptr, "main", profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
         if (FAILED(hr) || !code) {
-            snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", what, index,
-                     errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
+            snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", what, index, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
             if (errors) errors->Release();
             if (code) code->Release();
             return false;
@@ -444,8 +425,7 @@ void main(
         return true;
     }
 
-    // Compile thread: every slot (14, a second or two), all or nothing. The translated modules come from this same system
-    // d3dcompiler_47's output (Tools/HdMaterials), so the md5s match on this machine.
+    // Compile thread: every slot, all or nothing.
     void CompileAll() {
         ULONGLONG start = GetTickCount64();
         HMODULE module = LoadLibraryA("d3dcompiler_47.dll");
@@ -455,6 +435,7 @@ void main(
             s_state.store(StateFailed);
             return;
         }
+        int32_t total = 0;
         for (int32_t p = 0; p < kVertexSlots; p++) {
             D3D_SHADER_MACRO macros[3];
             char values[2][4];
@@ -466,6 +447,8 @@ void main(
                 s_state.store(StateFailed);
                 return;
             }
+            HD::ShaderDump("HdGrass", false, 0, p, &s_vertexCode[p][0], s_vertexCode[p].size()); // HD
+            total++;
         }
         for (int32_t p = 0; p < kPixelSlots; p++) {
             D3D_SHADER_MACRO macros[3];
@@ -478,13 +461,15 @@ void main(
                 s_state.store(StateFailed);
                 return;
             }
+            HD::ShaderDump("HdGrass", true, 0, p, &s_pixelCode[p][0], s_pixelCode[p].size()); // HD
+            total++;
         }
-        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms", kVertexSlots + kPixelSlots,
-                 static_cast<uint32_t>(GetTickCount64() - start));
+        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms", total, static_cast<uint32_t>(GetTickCount64() - start));
         s_state.store(StateReady);
     }
 
     void ShowState(int32_t state) {
+        s_shownState = state;
         if (!s_info) return;
         char text[500];
         if (state == StateCompiling) snprintf(text, sizeof(text), "compiling (Blizzard shaders until done)");
@@ -492,22 +477,46 @@ void main(
         else if (state == StateReady && s_refusedInfo[0]) snprintf(text, sizeof(text), "%s; %s", s_threadInfo, s_refusedInfo);
         else if (state == StateReady) snprintf(text, sizeof(text), "%s, %d in use", s_threadInfo, s_inUse);
         else snprintf(text, sizeof(text), "%s", s_threadInfo);
-        if (!strcmp(text, s_shownInfo)) return;
-        snprintf(s_shownInfo, sizeof(s_shownInfo), "%s", text);
         s_info->Set(text, true, false, false, false);
     }
 
-    // Our code for the grass shader in this slot; null if it is not shader model 3 code or the device has no translated
-    // module for it (then written to hd-pending for Tools/HdMaterials).
+    void ReleaseRetired(bool all) {
+        if (s_retired.empty()) return;
+        ULONGLONG now = GetTickCount64();
+        size_t kept = 0;
+        for (size_t i = 0; i < s_retired.size(); i++) {
+            if (all || now - s_retired[i].time > 2000) s_retired[i].object->Release();
+            else s_retired[kept++] = s_retired[i];
+        }
+        s_retired.resize(kept);
+    }
+
+    // New code for this shader; its D3D object is made again from it the next time it is bound.
+    void SetCode(CGxShader* shader, const uint8_t* data, uint32_t size) {
+        if (shader->m_apiSpecific && HD::ShaderObjectOwnedByDevice()) {
+            shader->m_apiSpecific = nullptr; // HD: Vulkan: the translator's record, the device's own
+        }
+        if (shader->m_apiSpecific) {
+            // the device may still have it bound for this frame: release it a little later
+            Retired retired = { static_cast<IUnknown*>(shader->m_apiSpecific), GetTickCount64() };
+            s_retired.push_back(retired);
+            shader->m_apiSpecific = nullptr;
+        }
+        shader->m_loaded = 0;
+        shader->m_valid = 0;
+        shader->m_code.SetCount(size);
+        memcpy(shader->m_code.m_data, data, size);
+    }
+
+    // Our code for the grass shader in this slot; null if it is not shader model 3 code (a ps_2_x or OpenGL device
+    // keeps Blizzard's shaders).
     const std::vector<uint8_t>* OurCode(CGxShader* shader, bool vertex, int32_t slot) {
         if (!shader) return nullptr;
         uint32_t version = vertex ? 0xFFFE0300u : 0xFFFF0300u;
         if (shader->m_code.Count() < 4 || *reinterpret_cast<const uint32_t*>(shader->m_code.m_data) != version) return nullptr;
         const std::vector<uint8_t>* code = vertex ? &s_vertexCode[slot] : &s_pixelCode[slot];
-        char name[48];
-        snprintf(name, sizeof(name), "HdGrass-%s-%d", vertex ? "v" : "p", slot);
-        if (code->size() < 4 || !HD::ShaderUsable(code->data(), code->size(), name)) return nullptr;
-        return code;
+        if (code->size() >= 4 && !HD::ShaderKnown(&(*code)[0], code->size())) return nullptr; // HD: Vulkan, untranslated
+        return code->size() >= 4 ? code : nullptr;
     }
 
     // Gives the shader our code (want) or Blizzard's back; returns true if it holds our code afterwards.
@@ -515,40 +524,37 @@ void main(
         if (!shader) return false;
         bool ours = shader->unused_0028 == kOursMark;
         if (want == ours) return ours;
+        ReleaseRetired(false);
         if (!want) {
-            auto it = s_original.find(shader);
-            if (it != s_original.end() && !it->second.empty()) HD::ShaderSetCode(shader, it->second.data(), static_cast<uint32_t>(it->second.size()));
+            std::map<CGxShader*, std::vector<uint8_t> >::iterator it = s_original.find(shader);
+            if (it != s_original.end() && !it->second.empty()) SetCode(shader, &it->second[0], static_cast<uint32_t>(it->second.size()));
             shader->unused_0028 = 0;
             s_inUse--;
             return false;
         }
         const std::vector<uint8_t>* code = OurCode(shader, vertex, slot);
-        if (!code) return false;  // checked by AllReplaceable before
+        if (!code) return false; // checked by AllReplaceable before
         s_original[shader].assign(shader->m_code.m_data, shader->m_code.m_data + shader->m_code.Count());
-        HD::ShaderSetCode(shader, code->data(), static_cast<uint32_t>(code->size()));
+        SetCode(shader, &(*code)[0], static_cast<uint32_t>(code->size()));
         shader->unused_0028 = kOursMark;
         s_inUse++;
         return true;
     }
 
     // All or nothing: one grass shader we cannot replace and every one stays Blizzard's (our pixel shader needs our
-    // vertex shader's sun in COLOR1). Every slot is checked, so all the missing ones go to hd-pending at once.
+    // vertex shader's sun in COLOR1). Returns false then.
     bool AllReplaceable() {
-        bool all = true;
         for (int32_t p = 0; p < kVertexSlots + kPixelSlots; p++) {
             bool vertex = p < kVertexSlots;
             int32_t slot = vertex ? p : p - kVertexSlots;
             CGxShader* shader = vertex ? CDetailDoodad::s_vertexShader[slot] : CDetailDoodad::s_pixelShader[slot];
             if (shader && shader->unused_0028 == kOursMark) continue;
             if (!OurCode(shader, vertex, slot)) {
-                if (all) {
-                    snprintf(s_refusedInfo, sizeof(s_refusedInfo), "refused DetailDoodad %s %d (not translated yet: run Tools/HdMaterials/install_hd_shaders.py, restart), Blizzard shaders kept",
-                             vertex ? "vertex" : "pixel", slot);
-                }
-                all = false;
+                snprintf(s_refusedInfo, sizeof(s_refusedInfo), "refused DetailDoodad %s %d, Blizzard shaders kept", vertex ? "vertex" : "pixel", slot);
+                return false;
             }
         }
-        return all;
+        return true;
     }
 
     // Every grass shader to our code (want) or Blizzard's; true if all of them hold ours afterwards.
@@ -560,91 +566,71 @@ void main(
     }
 }
 
-void HD::RegisterDetailDoodadCVars() {
-    if (s_light) return;
-    s_light = OptionCVars::Register("hdGrassLight", "HD: 1 = WoW Forever lighting on grass, 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", "1");
-    s_shadow = OptionCVars::Register("hdGrassShadow", "HD: share of the sun grass keeps in shadow in Forever lighting (0 = Forever's, 1 = no shadow)", "0.5");
-    s_info = CVar::Register("hdGrassInfo", "HD: hdGrassLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-    HD::GrassWindRegister();
-}
-
 void HD::DetailDoodadShadersStart() {
+    RegisterCVars();
     int32_t expected = StateIdle;
     if (!s_state.compare_exchange_strong(expected, StateCompiling)) return;
     std::thread(CompileAll).detach();
 }
 
 void HD::DetailDoodadShaders() {
-    if (s_state.load() == StateIdle) HD::DetailDoodadShadersStart();  // in case CDetailDoodad::Initialize did not start it
+    RegisterCVars();
+    if (s_state.load() == StateIdle) HD::DetailDoodadShadersStart(); // in case CDetailDoodad::Initialize did not start it
     int32_t state = s_state.load();
-    ShowState(state);
+    if (state != s_shownState) ShowState(state);
 
-    int32_t mode = OptionCVars::Int(s_light, 0, 3, 1);
-    // Not in the donor: with the other visuals our shaders still carry the grass wind, with 3.3.5 lighting (mode 2:
-    // exactly what Blizzard's shaders compute), while the wind or the parting is on.
-    bool remastered = Visuals::Current() == Visuals::AzerothRemastered;
-    if (!remastered) {
-        mode = HD::GrassWindWanted() ? 2 : 0;
-    }
-    bool on = mode != 0;
-    if (!on && s_inUse == 0) {
-        // Blizzard's shaders and nothing of ours in place: touch nothing
+    int32_t mode = s_light ? s_light->m_intValue : 1;
+    if (mode == 0 && s_inUse == 0) {
+        // HD: Blizzard's shaders and nothing of ours in place: touch nothing (no extra D3D call)
         s_ours = false;
         return;
     }
-    bool want = state == StateReady && on && !s_refusedInfo[0];
+    bool d3d9 = HD::ShaderSwapDevice(); // HD: D3D9, or Vulkan through the translated modules
+    bool want = state == StateReady && mode != 0 && d3d9 && !s_refusedInfo[0];
     int32_t inUse = s_inUse;
     if (want && !AllReplaceable()) {
         want = false;
         ShowState(state);
     }
     bool ours = ApplyAll(want);
-    if (want && !ours) ours = ApplyAll(false);  // one did not take ours: all go back to Blizzard's
+    if (want && !ours) ours = ApplyAll(false); // one did not take ours: all go back to Blizzard's
     s_ours = ours;
     if (s_inUse != inUse) ShowState(state);
     if (!ours) return;
 
-    // Constants of our shaders. Pixel c16 now (the grass pixel shader is bound once for all grass); vertex c49..c52 after
-    // the client's constants of each chunk (DetailDoodadVertexConstants: terrain and buildings use the same registers).
+    // HD: constants of our shaders. Pixel c15 now (the grass pixel shader is bound once for all grass); vertex
+    // c49..c52 after the client's constants of each chunk (DetailDoodadVertexConstants: terrain and buildings use the
+    // same registers between two grass frames).
     bool forever = mode == 1 || mode == 3;
     bool test = mode == 3;
     float horizon[3];
     float ground[3];
     HD::TerrainHemisphere(horizon, ground);
     float* v = s_vertexConstants;
-    for (int32_t i = 0; i < 16; i++) v[i] = 0.0f;
+    v[0] = 0.0f;
+    v[1] = 0.0f;
     v[2] = forever ? 1.0f : 0.0f;       // c49.z Forever lighting
-    v[3] = test ? 1.0f : 0.0f;          // c49.w test view (read by the pixel shader through c16.y)
+    v[3] = test ? 1.0f : 0.0f;          // c49.w test view (read by the pixel shader through c15.y)
     v[4] = HD::LightAmbientStrength();  // c50.x
+    v[5] = 0.0f;
+    v[6] = 0.0f;
+    v[7] = 0.0f;
     for (int32_t c = 0; c < 3; c++) {
-        v[8 + c] = horizon[c];  // c51
-        v[12 + c] = ground[c];  // c52
+        v[8 + c] = horizon[c];          // c51
+        v[12 + c] = ground[c];          // c52
     }
-    HD::GrassWindPrepare();  // wind phases and player position for this frame (c53..c59 per chunk)
-    int gridCount = 0;
-    const float* grid = HD::GrassWindGrid(&gridCount);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 100, grid, gridCount);  // the wind grid, c100..c163
-    float keep = s_shadow ? (s_shadow->m_floatValue < 0.0f ? 0.0f : s_shadow->m_floatValue > 1.0f ? 1.0f : s_shadow->m_floatValue) : 0.5f;
-    float pixel[4] = { forever ? 1.0f : 0.0f, test ? 1.0f : 0.0f, keep, 0.0f };
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, pixel, 1);
+    v[11] = 0.0f;
+    v[15] = 0.0f;
+    HD::GrassWindPrepare(); // HD: wind phases and player position for this frame (c53..c59 per chunk)
+    float pixel[4] = { forever ? 1.0f : 0.0f, test ? 1.0f : 0.0f, 0.0f, 0.0f };
+    HD::PixelConstantsSet(15, pixel, 1); // HD: also the vertex row the Vulkan modules read
 }
 
 void HD::DetailDoodadVertexConstants(const C44Matrix& world) {
     if (!s_ours) return;
-    // c53..c59 grass wind for this chunk (world = translation chunk corner - s_activeWorldView)
+    // HD: c53..c59 grass wind for this chunk (world = translation chunk corner - s_activeWorldView)
     HD::GrassWindConstants(world.d0, world.d1, world.d2, s_vertexConstants + 16);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, s_vertexConstants, 19);
-    float gridInfo[4];
-    HD::GrassWindGridInfo(world.d0, world.d1, gridInfo);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 69, gridInfo, 1);  // c69: where this chunk is in the wind grid
-}
-
-void HD::DetailDoodadBatchConstants(uint16_t windClass) {
-    if (!s_ours) return;
-    // c68: how this batch's plant bends (HdGrassWind.h, GroundEffectDoodadWind.cdbc)
-    float batch[4];
-    HD::GrassWindBatchConstants(windClass, batch);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 68, batch, 1);
+    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, s_vertexConstants, 11);
 }
 
 void HD::DetailDoodadShadersForget() {
@@ -652,4 +638,5 @@ void HD::DetailDoodadShadersForget() {
     s_ours = false;
     s_original.clear();
     s_inUse = 0;
+    ReleaseRetired(true);
 }

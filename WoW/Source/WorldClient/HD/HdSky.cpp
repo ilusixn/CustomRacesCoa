@@ -1,33 +1,24 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdSky.cpp: WoW Forever's dnsky / dnclouds on the 3.3.5 dome and cloud dome, the HLSL below
-// unchanged except that the pixel constants sit at c20.. (the Vulkan translator's extended block) instead of c200.., and
-// the dither's pixel position comes from the clip position (the translator has no VPOS)
 #include "WoW/Source/WorldClient/HD/HdSky.h"
-
-#include <windows.h>
-#include <d3dcompiler.h>
-
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <thread>
 #include <vector>
-
+#include <windows.h>
+#include <d3dcompiler.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
 #include "Engine/Source/Gx/Gx.h"
-#include "Engine/Source/Gx/GxEffects.h"
 #include "Engine/Source/Gx/Types.h"
+#include "WoW/Source/WorldClient/HD/HdGxShader.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
-#include "WoW/Source/Ui/OptionCVars.h"
-#include "WoW/Source/Ui/Visuals.h"
-#include "WoW/Source/WorldClient/DayNight.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
-#include "WoW/Source/WorldClient/HD/HdShaderSwap.h"
 
 namespace {
+    // Source of truth: scratchpad sky/impl/shaders/hd_sky.hlsl (checked against Forever's dnsky / dnclouds DXIL).
     const char kShader[] = R"HLSL(
 // Waystone HD sky shaders (vs_3_0 / ps_3_0): WoW Forever's dnsky and dnclouds on the 3.3.5 sky dome and cloud dome.
 // Entry points: SkyVS + SkyPS (DNSky::Render), CloudVS + CloudPS (DNClouds::Render). Bound through Gx, so the
@@ -38,13 +29,12 @@ namespace {
 
 float4 c_mvp[4]     : register(c240); // VS: rows of world * view * projection (pos = x*r0 + y*r1 + z*r2 + r3)
 
-float4 c_sun        : register(c20);  // PS: xyz = direction to the sun (or the moon at night), w = glow start (a cosine)
-float4 c_glow       : register(c21);  // PS: rgb = glow colour, LINEAR; w = glow strength at and below the horizon
-float4 c_parm       : register(c22);  // PS: x = glow strength above the horizon, y = dither amplitude (output units),
+float4 c_sun        : register(c200); // PS: xyz = direction to the sun (or the moon at night), w = glow start (a cosine)
+float4 c_glow       : register(c201); // PS: rgb = glow colour, LINEAR; w = glow strength at and below the horizon
+float4 c_parm       : register(c202); // PS: x = glow strength above the horizon, y = dither amplitude (output units),
                                       //     z = per-frame noise offset, w = 1 for the test view
-float4 c_cloudLight : register(c23);  // PS: xyz = direction to the sun (unit), w = cloud sun scatter strength
-float4 c_cloudSun   : register(c24);  // PS: rgb = cloud sun colour (gamma, 0..1)
-float4 c_view       : register(c25);  // PS: xy = half the render target size in pixels
+float4 c_cloudLight : register(c203); // PS: xyz = direction to the sun (unit), w = cloud sun scatter strength
+float4 c_cloudSun   : register(c204); // PS: rgb = cloud sun colour (gamma, 0..1)
 
 sampler2D s_cloud   : register(s0);   // the client's cloud texture (DNClouds), with the client's sampler state
 
@@ -52,7 +42,6 @@ struct SkyVertex {
     float4 pos : POSITION;
     float4 col : COLOR0;    // the client's dome colour (gamma), interpolated in gamma like Forever's
     float4 dir : TEXCOORD0; // xyz = dome point (the camera is at the origin), w = its height (0 = horizon)
-    float4 clip : TEXCOORD1; // clip position, for the pixel position of the dither
 };
 
 struct CloudVertex {
@@ -60,7 +49,6 @@ struct CloudVertex {
     float4 col : COLOR0;
     float2 uv  : TEXCOORD0;
     float3 nrm : TEXCOORD1; // direction of the dome point, normalized per vertex (not again per pixel, like Forever)
-    float4 clip : TEXCOORD2;
 };
 
 float3 Lin(float3 c) { return pow(max(c, 0.0), 2.2); }
@@ -68,8 +56,7 @@ float3 Gam(float3 c) { return pow(max(c, 0.0), 1.0 / 2.2); }
 
 // Forever's triangular-PDF dither (sign(n) * (1 - sqrt(1 - |n|)), n uniform in -1..1 per channel). Forever reads n
 // from a 128x128 blue noise texture; here n is interleaved gradient noise (no texture in the 3.3.5 data).
-float3 Dither(float4 clip) {
-    float2 vpos = clip.xy / clip.w * c_view.xy + c_view.xy;
+float3 Dither(float2 vpos) {
     float k = dot(vpos + c_parm.zz, float2(0.06711056, 0.00583715));
     float3 n = frac(52.9829189 * frac(k + float3(0.0, 0.3183099, 0.6180340))) * 2.0 - 1.0;
     return sign(n) * (1.0 - sqrt(1.0 - abs(n)));
@@ -80,12 +67,11 @@ SkyVertex SkyVS(float3 p : POSITION, float4 col : COLOR0) {
     o.pos = p.x * c_mvp[0] + p.y * c_mvp[1] + p.z * c_mvp[2] + c_mvp[3];
     o.col = col;
     o.dir = float4(p, p.z);
-    o.clip = o.pos;
     return o;
 }
 
 // dnsky: glow toward the sun, cubic from the cone edge to the sun, stronger at the horizon; then the dither.
-float4 SkyPS(SkyVertex i) : COLOR0 {
+float4 SkyPS(SkyVertex i, float2 vpos : VPOS) : COLOR0 {
     float3 c = i.col.rgb;
     float t = saturate(dot(normalize(i.dir.xyz), normalize(c_sun.xyz)) - c_sun.w);
     float k = 0.0;
@@ -97,7 +83,7 @@ float4 SkyPS(SkyVertex i) : COLOR0 {
         c = Gam(l + k * (c_glow.rgb - l));
     }
     if (c_parm.w > 0.5) c = k; // test view: the glow amount in grey
-    c += Dither(i.clip) * c_parm.y;
+    c += Dither(vpos) * c_parm.y;
     return float4(c, i.col.a);
 }
 
@@ -107,13 +93,12 @@ CloudVertex CloudVS(float3 p : POSITION, float4 col : COLOR0, float2 uv : TEXCOO
     o.col = col;
     o.uv = uv;
     o.nrm = normalize(p);
-    o.clip = o.pos;
     return o;
 }
 
 // dnclouds: texture x vertex colour (the fixed-function modulate), then the sun shining through thin cloud near
 // the sun: base * (1 + sun * N.L^2 * (1 - alpha) * strength), in linear light.
-float4 CloudPS(CloudVertex i) : COLOR0 {
+float4 CloudPS(CloudVertex i, float2 vpos : VPOS) : COLOR0 {
     float4 t = tex2D(s_cloud, i.uv);
     float3 c = i.col.rgb * t.rgb;
     float a = t.a * i.col.a;
@@ -123,32 +108,31 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
         c *= pow(1.0 + Lin(c_cloudSun.rgb) * s, 1.0 / 2.2);
     }
     if (c_parm.w > 0.5) c = float3(s, 0.0, 0.0); // test view: the sun scatter in red
-    c += Dither(i.clip) * c_parm.y;
+    c += Dither(vpos) * c_parm.y;
     return float4(c, a);
 }
 )HLSL";
 
-    // Registers no 3.3.5 shader reads here; the client's values are put back after each draw.
+    // Registers no 3.3.5 shader reads (VS c240-c243, PS c200-c204); the client's values are put back after each draw.
     const uint32_t kVsFirst = 240;
     const uint32_t kVsCount = 4;
-    const uint32_t kPsFirst = 20;
-    const uint32_t kPsCount = 6;
+    const uint32_t kPsFirst = 200;
+    const uint32_t kPsCount = 5;
 
-    const float kNightStart = 0.9236111f;  // the client's sun/moon switch (DNClouds::SetupBumpMap, hdSunPath): 22:10
-    const float kNightEnd = 0.2013889f;    // 4:50
-    const float kSwitchFade = 0.0138889f;  // the glow fades out and in over 20 game minutes around the switch
+    const float kNightStart = 0.9236111f; // the client's sun/moon switch (DNClouds::SetupBumpMap, hdSunPath): 22:10
+    const float kNightEnd = 0.2013889f;   // 4:50
+    const float kSwitchFade = 0.0138889f; // the glow fades out and in over 20 game minutes around the switch
 
     enum { StateIdle, StateCompiling, StateReady, StateFailed };
     enum { Sh_SkyVS, Sh_SkyPS, Sh_CloudVS, Sh_CloudPS, Sh_Count };
     const char* const kEntry[Sh_Count] = { "SkyVS", "SkyPS", "CloudVS", "CloudPS" };
     const char* const kName[Sh_Count] = { "HdSky:SkyVS", "HdSky:SkyPS", "HdSky:CloudVS", "HdSky:CloudPS" };
-    const char* const kFile[Sh_Count] = { "HdSky-SkyVS", "HdSky-SkyPS", "HdSky-CloudVS", "HdSky-CloudPS" };
 
     typedef HRESULT(WINAPI* D3DCompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
 
     std::atomic<int32_t> s_state(StateIdle);
-    std::vector<uint8_t> s_code[Sh_Count];  // written by the compile thread before s_state = StateReady
-    char s_threadInfo[300] = "";            // written by the compile thread before s_state changes to Ready/Failed
+    std::vector<uint8_t> s_code[Sh_Count]; // written by the compile thread before s_state = StateReady
+    char s_threadInfo[300] = "";           // written by the compile thread before s_state changes to Ready/Failed
     CGxShader* s_shaders[Sh_Count] = {};
     bool s_shadersFailed = false;
 
@@ -164,6 +148,20 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
     CVar* s_cloudSun = nullptr;
     CVar* s_dither = nullptr;
     CVar* s_info = nullptr;
+
+    void RegisterCVars() {
+        static bool registered = false;
+        if (registered) return;
+        registered = true;
+        HD::ShaderCVars(); // HD: hdShaderDump
+        s_sky = CVar::Register("hdSky", "HD: 1 = WoW Forever sky and clouds, 2 = our shaders with the 3.3.5 look, 3 = test view, 0 = Blizzard sky", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_glow = CVar::Register("hdSkyGlow", "HD: sun glow strength above the horizon (0 = off)", 1, "0.35", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_glowHorizon = CVar::Register("hdSkyGlowHorizon", "HD: sun glow strength at and below the horizon", 1, "0.8", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_glowSize = CVar::Register("hdSkyGlowSize", "HD: sun glow cone half-angle in degrees", 1, "50", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_cloudSun = CVar::Register("hdSkyCloudSun", "HD: sun shining through thin clouds near the sun (0 = off)", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_dither = CVar::Register("hdSkyDither", "HD: sky dither in 1/255 steps (0 = off)", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_info = CVar::Register("hdSkyInfo", "HD: hdSky status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
 
     void SetInfo(const char* text) {
         if (!s_info || !strcmp(s_lastInfo, text)) return;
@@ -204,6 +202,7 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
             if (errors) errors->Release();
             const uint8_t* bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
             s_code[i].assign(bytes, bytes + code->GetBufferSize());
+            HD::ShaderDump("HdSky", !vertex, i, 0, bytes, code->GetBufferSize()); // HD: hdShaderDump
             code->Release();
         }
         snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms", static_cast<int>(Sh_Count), static_cast<uint32_t>(GetTickCount64() - start));
@@ -211,7 +210,7 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
     }
 
     // Our shaders, made once. They live in the device's own shader list, so the device releases them and makes them
-    // again from their code like its own.
+    // again from their code like its own (device reset or re-creation).
     bool EnsureShaders() {
         if (s_shaders[Sh_Count - 1]) return true;
         if (s_shadersFailed) return false;
@@ -228,14 +227,6 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
             SetInfo(s_threadInfo);
             return false;
         }
-        // The Vulkan device draws DX9 code only through a translated module; all four or none (the missing ones go to hd-pending).
-        bool usable = true;
-        for (int32_t i = 0; i < Sh_Count; i++) usable = HD::ShaderUsable(s_code[i].data(), s_code[i].size(), kFile[i]) && usable;
-        if (!usable) {
-            SetInfo("not translated yet (run Tools/HdMaterials/install_hd_shaders.py, restart), Blizzard sky kept");
-            s_shadersFailed = true;
-            return false;
-        }
         CGxShader* made[Sh_Count] = {};
         for (int32_t i = 0; i < Sh_Count; i++) {
             EGxShTarget target = i == Sh_SkyVS || i == Sh_CloudVS ? GxSh_Vertex : GxSh_Pixel;
@@ -245,7 +236,10 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
                 shader->m_refCount++;
                 shader->m_target = target;
             }
-            HD::ShaderSetCode(shader, s_code[i].data(), static_cast<uint32_t>(s_code[i].size()));
+            const std::vector<uint8_t>& code = s_code[i];
+            shader->m_code.SetCount(static_cast<uint32_t>(code.size()));
+            memcpy(shader->m_code.m_data, &code[0], code.size());
+            shader->m_loaded = 0;
             if (!shader->Valid()) {
                 char text[300];
                 snprintf(text, sizeof(text), "ERROR: the device refused shader %s, Blizzard sky kept", kEntry[i]);
@@ -287,20 +281,17 @@ float4 CloudPS(CloudVertex i) : COLOR0 {
     }
 }
 
-void HD::RegisterSkyCVars() {
-    if (s_sky) return;
-    s_sky = OptionCVars::Register("hdSky", "HD: 1 = WoW Forever sky and clouds, 2 = our shaders with the 3.3.5 look, 3 = test view, 0 = Blizzard sky", "1");
-    s_glow = OptionCVars::Register("hdSkyGlow", "HD: sun glow strength above the horizon (0 = off)", "0.35");
-    s_glowHorizon = OptionCVars::Register("hdSkyGlowHorizon", "HD: sun glow strength at and below the horizon", "0.8");
-    s_glowSize = OptionCVars::Register("hdSkyGlowSize", "HD: sun glow cone half-angle in degrees", "50");
-    s_cloudSun = OptionCVars::Register("hdSkyCloudSun", "HD: sun shining through thin clouds near the sun (0 = off)", "1");
-    s_dither = OptionCVars::Register("hdSkyDither", "HD: sky dither in 1/255 steps (0 = off)", "1");
-    s_info = CVar::Register("hdSkyInfo", "HD: hdSky status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-}
-
 bool HD::SkyBeginDraw(int32_t pass) {
+    RegisterCVars();
     int32_t mode = s_sky ? s_sky->m_intValue : 0;
-    if (mode <= 0 || Visuals::Current() != Visuals::AzerothRemastered || !g_theGxDevicePtr) return false;
+    if (mode <= 0) {
+        SetInfo("off (Blizzard sky)");
+        return false;
+    }
+    if (!HD::ShaderSwapDevice()) { // HD: D3D9, or Vulkan through the translated modules
+        SetInfo("off: needs gxApi d3d9 or vulkan");
+        return false;
+    }
     if (!EnsureShaders()) return false;
 
     bool forever = mode != 2;
@@ -322,20 +313,16 @@ bool HD::SkyBeginDraw(int32_t pass) {
     if (glow <= 0.0f && glowHorizon <= 0.0f) glowCos = 2.0f;
     float cloudSun = forever ? CVarValue(s_cloudSun, 1.0f, 0.0f, 8.0f) * fade : 0.0f;
     float dither = forever ? CVarValue(s_dither, 1.0f, 0.0f, 8.0f) * (1.0f / 255.0f) : 0.0f;
-    if (pass == HD::SkyPass_Dome) s_frame = (s_frame + 1) & 63;  // Forever moves its noise every frame
+    if (pass == HD::SkyPass_Dome) s_frame = (s_frame + 1) & 63; // Forever moves its noise every frame
 
-    uint32_t targetW = 1920, targetH = 1080;
-    if (GxEffects::Device* device = GxEffects::Get()) device->TargetSize(targetW, targetH);
-
-    const CImVector& sun = info.m_bands.m_sunCloudColors[0];         // sun and moon colour (band 9): the glow colour
-    const CImVector& cloudColor = info.m_bands.m_sunCloudColors[1];  // cloud sun colour (band 10)
+    const CImVector& sun = info.m_bands.m_sunCloudColors[0];      // sun and moon colour (band 9): the glow colour
+    const CImVector& cloudColor = info.m_bands.m_sunCloudColors[1]; // cloud sun colour (band 10)
     float ps[kPsCount * 4] = {
         dir[0], dir[1], dir[2], glowCos,
         Linear(sun.r), Linear(sun.g), Linear(sun.b), glowHorizon,
         glow, dither, static_cast<float>(s_frame) * 5.588238f, test ? 1.0f : 0.0f,
         dir[0], dir[1], dir[2], cloudSun,
         cloudColor.r * (1.0f / 255.0f), cloudColor.g * (1.0f / 255.0f), cloudColor.b * (1.0f / 255.0f), 0.0f,
-        targetW * 0.5f, targetH * 0.5f, 0.0f, 0.0f,
     };
 
     // world * view * projection, as the fixed-function pipeline gets them (rows; the shader does x*r0 + y*r1 + z*r2 + r3)
@@ -348,7 +335,7 @@ bool HD::SkyBeginDraw(int32_t pass) {
     memcpy(s_savedVs, &CGxDevice::s_shadowConstants[1].constants[kVsFirst * 4], sizeof(s_savedVs));
     memcpy(s_savedPs, &CGxDevice::s_shadowConstants[0].constants[kPsFirst * 4], sizeof(s_savedPs));
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, kVsFirst, vs, kVsCount);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, kPsFirst, ps, kPsCount);
+    HD::PixelConstantsSet(kPsFirst, ps, kPsCount); // HD: also the vertex rows the Vulkan modules read
     bool clouds = pass == HD::SkyPass_Clouds;
     GxRsSet(GxRs_VertexShader, s_shaders[clouds ? Sh_CloudVS : Sh_SkyVS]);
     GxRsSet(GxRs_PixelShader, s_shaders[clouds ? Sh_CloudPS : Sh_SkyPS]);
@@ -369,5 +356,5 @@ bool HD::SkyBeginDraw(int32_t pass) {
 void HD::SkyEndDraw() {
     if (!g_theGxDevicePtr) return;
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, kVsFirst, s_savedVs, kVsCount);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, kPsFirst, s_savedPs, kPsCount);
+    HD::PixelConstantsSet(kPsFirst, s_savedPs, kPsCount); // HD
 }

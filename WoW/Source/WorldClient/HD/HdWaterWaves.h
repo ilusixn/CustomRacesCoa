@@ -1,9 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef WOW_SOURCE_WORLDCLIENT_HD_HDWATERWAVES_H
 #define WOW_SOURCE_WORLDCLIENT_HD_HDWATERWAVES_H
 
-// Not in the original binary. Azeroth Remastered's FFT ocean waves for hdWater 1, on Vulkan: the textures are GxEffects
-// textures made each update (CreateFilled, with their mips); the CPU spectrum and FFT are the donor's.
+// Waystone HD: FFT ocean waves for hdWater 1 (not part of the original client).
 // WoW Forever's PBR water reads its slopes and whitecaps from FFT wave tiles (Tessendorf), up to 4 cascades per water
 // type, described by FFTTile.db2 and LiquidTypeXFFTTile.db2. Forever's FFT shaders are not among the extracted
 // files, so the spectrum here is the textbook one (JONSWAP, or Pierson-Moskowitz without a fetch, cos^2s spreading,
@@ -21,20 +19,20 @@
 
 #include <cstdint>
 
-#include "Engine/Source/Gx/GxEffects.h"
-
+struct IDirect3DDevice9;
+struct IDirect3DTexture9;
 
 namespace HD {
     enum { WaterWaveCascades = 4 };
 
     // Once per frame before the water draws: steps the waves of this Forever water type to the current time and
     // uploads them. Returns false (no FFT waves this frame) when hdWaterWaves is 0 or a texture cannot be made.
-    bool WaterWavesUpdate(GxEffects::Device* device, int32_t pbrType);
+    bool WaterWavesUpdate(IDirect3DDevice9* device, int32_t pbrType);
 
     // The cascade textures (valid after WaterWavesUpdate returned true; an unused cascade gets a 1 x 1 calm texture:
     // no slope, height 0, Jacobian 1) and their tiling: out[i] = 1 / tile size (yards) of cascade i, 0 for an unused
     // cascade; returns the number of cascades in use.
-    GxEffects::Texture* WaterWavesTexture(int32_t cascade);
+    IDirect3DTexture9* WaterWavesTexture(int32_t cascade);
     int32_t WaterWavesTiling(float* out);
 
     // Wave height multiplier (hdWaterWaveScale) and whether hdWaterWaves is on, for the shader constants.

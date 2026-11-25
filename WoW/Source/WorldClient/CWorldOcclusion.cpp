@@ -1,7 +1,11 @@
 #include "CWorldOcclusion.h"
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+#include "HD/HdClipSpans.h"
+#endif
 #include <malloc.h>
 #include <cmath>
 #include <cstring>
+#include <xmmintrin.h>
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Tempest/CAaBox.h"
 #include "Engine/Source/Tempest/CAaSphere.h"
@@ -334,6 +338,22 @@ static WorldOccluderData s_worldOccluders[5] = {
 void CWorldOccluder::Initialize() {
 }
 
+// HD: 4 points at a time through s_clipBufferMatrix, divided by their z. The same float operations in the same
+// order as C3Vector * C44Matrix and the callers' 1/z, x * inv, inv * y (SSE, no fused multiply-add): the same bits.
+static inline void ProjectClip4(const float* x, const float* y, const float* z, float* outX, float* outY, float* outZ) {
+    const C44Matrix& m = CWorldScene::s_clipBufferMatrix;
+    __m128 vx = _mm_loadu_ps(x);
+    __m128 vy = _mm_loadu_ps(y);
+    __m128 vz = _mm_loadu_ps(z);
+    __m128 rx = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(m.c0), vz), _mm_mul_ps(_mm_set1_ps(m.b0), vy)), _mm_mul_ps(vx, _mm_set1_ps(m.a0))), _mm_set1_ps(m.d0));
+    __m128 ry = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(m.c1), vz), _mm_mul_ps(_mm_set1_ps(m.b1), vy)), _mm_mul_ps(_mm_set1_ps(m.a1), vx)), _mm_set1_ps(m.d1));
+    __m128 rz = _mm_add_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(m.c2), vz), _mm_mul_ps(_mm_set1_ps(m.b2), vy)), _mm_mul_ps(_mm_set1_ps(m.a2), vx)), _mm_set1_ps(m.d2));
+    __m128 inv = _mm_div_ps(_mm_set1_ps(1.0f), rz);
+    _mm_storeu_ps(outX, _mm_mul_ps(rx, inv));
+    _mm_storeu_ps(outY, _mm_mul_ps(inv, ry));
+    _mm_storeu_ps(outZ, rz);
+}
+
 // VERIFY: 4db2afc6 manual
 // OFFSET: 0x0078F6A0
 void CWorldOcclusion::UpdateBufferChunk(const C3Vector* verts, const float* heights, const uint32_t* indices, int32_t count, const C3Vector* offset, int32_t holes) {
@@ -341,19 +361,46 @@ void CWorldOcclusion::UpdateBufferChunk(const C3Vector* verts, const float* heig
         return;
     }
 
-    C3Vector* projected = s_clipBufferVerts;
+    if (count <= 12) {
+        // HD: the same projection, 4 vertices at a time (ProjectClip4); unused lanes get z = 1
+        float px[12], py[12], pz[12], ox[12], oy[12], oz[12];
 
-    for (int32_t i = 0; i < count; i++) {
-        projected->x = verts[*indices].x + offset->x;
-        projected->y = verts[*indices].y + offset->y;
-        projected->z = heights[*indices] + offset->z;
-        *projected = *projected * CWorldScene::s_clipBufferMatrix;
+        for (int32_t i = 0; i < 12; i++) {
+            if (i < count) {
+                px[i] = verts[indices[i]].x + offset->x;
+                py[i] = verts[indices[i]].y + offset->y;
+                pz[i] = heights[indices[i]] + offset->z;
+            } else {
+                px[i] = 0.0f;
+                py[i] = 0.0f;
+                pz[i] = 1.0f;
+            }
+        }
 
-        float inv = 1.0f / projected->z;
-        projected++;
-        indices++;
-        projected[-1].x = projected[-1].x * inv;
-        projected[-1].y = inv * projected[-1].y;
+        for (int32_t i = 0; i < count; i += 4) {
+            ProjectClip4(px + i, py + i, pz + i, ox + i, oy + i, oz + i);
+        }
+
+        for (int32_t i = 0; i < count; i++) {
+            s_clipBufferVerts[i].x = ox[i];
+            s_clipBufferVerts[i].y = oy[i];
+            s_clipBufferVerts[i].z = oz[i];
+        }
+    } else {
+        C3Vector* projected = s_clipBufferVerts;
+
+        for (int32_t i = 0; i < count; i++) {
+            projected->x = verts[*indices].x + offset->x;
+            projected->y = verts[*indices].y + offset->y;
+            projected->z = heights[*indices] + offset->z;
+            *projected = *projected * CWorldScene::s_clipBufferMatrix;
+
+            float inv = 1.0f / projected->z;
+            projected++;
+            indices++;
+            projected[-1].x = projected[-1].x * inv;
+            projected[-1].y = inv * projected[-1].y;
+        }
     }
 
     if (holes) {
@@ -411,11 +458,15 @@ void CWorldOcclusion::UpdateBufferChunk(const C3Vector* verts, const float* heig
             x1 = 383;
         }
 
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+        HD::ClipSpans::Raise(CWorldScene::s_clipBuffer, x0, x1, height);
+#else
         for (; x0 <= x1; x0++) {
             if (height > CWorldScene::s_clipBuffer[x0]) {
                 CWorldScene::s_clipBuffer[x0] = height;
             }
         }
+#endif
     }
 }
 
@@ -472,18 +523,26 @@ void CWorldOcclusion::UpdateBuffer(const C3Vector* points, int32_t count, uint32
             if (x0 <= x1) {
                 memset(&CWorldScene::s_clipBufferMask[x0], 1, x1 - x0 + 1);
 
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+                HD::ClipSpans::Raise(CWorldScene::s_clipBuffer, x0, x1, height);
+#else
                 for (int32_t x = x0; x <= x1; x++) {
                     if (height > CWorldScene::s_clipBuffer[x]) {
                         CWorldScene::s_clipBuffer[x] = height;
                     }
                 }
+#endif
             }
         } else {
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+            HD::ClipSpans::Raise(CWorldScene::s_clipBuffer, x0, x1, height);
+#else
             for (int32_t x = x0; x <= x1; x++) {
                 if (height > CWorldScene::s_clipBuffer[x]) {
                     CWorldScene::s_clipBuffer[x] = height;
                 }
             }
+#endif
         }
     }
 }
@@ -523,11 +582,15 @@ uint32_t CWorldOcclusion::QueryBuffer(const C3Vector& center, float radius, uint
         last = 383;
     }
 
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+    if (HD::ClipSpans::AnyBelow(CWorldScene::s_clipBuffer, first, last, view.y)) return 0;
+#else
     for (int32_t i = first; i <= last; i++) {
         if (view.y > CWorldScene::s_clipBuffer[i]) {
             return 0;
         }
     }
+#endif
 
     return 2;
 }
@@ -544,17 +607,25 @@ uint32_t CWorldOcclusion::QueryBuffer(CAaBox* box, uint8_t flags) {
     float maxY = -3.4028235e38f;
     const C3Vector* corners[2] = { &box->b, &box->t };
 
-    for (uint32_t i = 0; i < 8; i++) {
-        C3Vector corner(corners[aabbCornerSelectX[i]]->x, corners[aabbCornerSelectY[i]]->y, corners[aabbCornerSelectZ[i]]->z);
-        corner = corner * CWorldScene::s_clipBufferMatrix;
+    // HD: the 8 corners projected 4 at a time (ProjectClip4), then tested in the original order
+    float px[8], py[8], pz[8], ox[8], oy[8], oz[8];
 
-        if (!(flags & 0x8) && corner.z < 50.0f) {
+    for (uint32_t i = 0; i < 8; i++) {
+        px[i] = corners[aabbCornerSelectX[i]]->x;
+        py[i] = corners[aabbCornerSelectY[i]]->y;
+        pz[i] = corners[aabbCornerSelectZ[i]]->z;
+    }
+
+    ProjectClip4(px, py, pz, ox, oy, oz);
+    ProjectClip4(px + 4, py + 4, pz + 4, ox + 4, oy + 4, oz + 4);
+
+    for (uint32_t i = 0; i < 8; i++) {
+        if (!(flags & 0x8) && oz[i] < 50.0f) {
             return 0;
         }
 
-        float scale = 1.0f / corner.z;
-        float x = corner.x * scale;
-        float y = scale * corner.y;
+        float x = ox[i];
+        float y = oy[i];
 
         if (minX > x) {
             minX = x;
@@ -584,11 +655,15 @@ uint32_t CWorldOcclusion::QueryBuffer(CAaBox* box, uint8_t flags) {
         last = 383;
     }
 
+#ifdef WOWDECOMP_FAST_CLIP_SPANS
+    if (HD::ClipSpans::AnyBelow(CWorldScene::s_clipBuffer, first, last, maxY)) return 0;
+#else
     for (int32_t i = first; i <= last; i++) {
         if (maxY > CWorldScene::s_clipBuffer[i]) {
             return 0;
         }
     }
+#endif
 
     return 2;
 }

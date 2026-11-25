@@ -1,4 +1,5 @@
 #include "LiquidGeomFactories.h"
+#include <map> // HD: CMeshGeomFactory::GetBuffers
 #include "Engine/Source/Gx/CGxBuf.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/Gx.h"
@@ -91,6 +92,21 @@ bool Liquid::CChunkGeomFactory::SetTransform(C44Matrix* transform) {
 // VERIFY: 05f0b938 manual
 // OFFSET: 0x007D43F0
 void Liquid::CMeshGeomFactory::GetBuffers(EGxVertexBufferFormat format, CGxBuf** vertexBuf, CGxBuf** indexBuf, CGxBatch* batch) {
+    // HD: the group's liquid buffers are built for one vertex format; hdCataWater draws a map object's water as
+    // GxVBF_PNCT2, the 3.3.5 procedural water as GxVBF_PT2: on a change, give the blocks back so they are made and
+    // filled again in the new layout (the same as CChunkGeomFactory::GetBuffers below)
+    static std::map<const CMapObjGroup*, EGxVertexBufferFormat> s_hdFormats;
+    auto hdFormat = s_hdFormats.find(this->m_mapObjGroup);
+    if (hdFormat != s_hdFormats.end() && hdFormat->second != format && this->m_mapObjGroup->m_liquidVertsBlock) {
+        CMapObjGroup::vertexVBList.FreeVBB(this->m_mapObjGroup->m_liquidVertsBlock);
+        this->m_mapObjGroup->m_liquidVertsBlock = nullptr;
+        if (this->m_mapObjGroup->m_liquidIndicesBlock) {
+            CMapObjGroup::indexVBList.FreeVBB(this->m_mapObjGroup->m_liquidIndicesBlock);
+            this->m_mapObjGroup->m_liquidIndicesBlock = nullptr;
+        }
+    }
+    s_hdFormats[this->m_mapObjGroup] = format; // HD
+
     if (static_cast<uint16_t>(this->m_mapObjGroup->m_liquidMaterialId) >= static_cast<uint32_t>(this->m_mapObj->m_materialsCount)) {
         SErrDisplayAppFatal("Water in chunk \"%s\" of object \"%s\" has no materialId.", this->m_mapObjGroup->m_groupName, this->m_mapObj->m_wmoName);
     }
@@ -242,6 +258,14 @@ Liquid::CChunkGeomFactory* Liquid::CChunkGeomFactory::Create(const TSGrowableArr
 // VERIFY: bb721706 manual
 // OFFSET: 0x007D4AB0
 void Liquid::CChunkGeomFactory::GetBuffers(EGxVertexBufferFormat format, CGxBuf** vertexBuf, CGxBuf** indexBuf, CGxBatch* batch) {
+    // HD: the cached buffer was built for one vertex format; hdCataWater asks for GxVBF_PNCT2, the 3.3.5 materials
+    // for theirs, so a format change rebuilds it instead of handing back vertices of the wrong layout
+    if (this->m_buf && this->m_format != format) {
+        CMapChunkLiquidBuf::Free(this->m_buf);
+        this->m_buf = nullptr;
+        this->m_dirty = 1;
+    }
+
     if (this->m_buf && this->m_buf->Valid() && !this->m_dirty) {
         *vertexBuf = this->m_buf->m_vertexBuf;
         *indexBuf = this->m_buf->m_indexBuf;

@@ -18,6 +18,15 @@
 #include "Engine/Source/ShaderEffect/Types.h"
 #include "GameVersion.h"
 
+// HD: Waystone HD hook, set by WoW/Source/WorldClient/HD/HdFog.cpp (frees its depth texture before a device reset)
+void (*g_hdBeforeReleaseD3d)() = nullptr;
+// HD: Waystone HD hook, set by HdFog.cpp: picks the depth buffer when a render target is bound
+IDirect3DSurface9* (*g_hdDepthOverride)(IDirect3DSurface9* color, IDirect3DSurface9* depth) = nullptr;
+// HD: true while DeviceRestoreDepthSurface asks g_hdDepthOverride (hdFog diagnostic)
+bool g_hdDepthRestoring = false;
+// HD: hdFog diagnostic, told about every scene clear (D3DCLEAR_* flags)
+void (*g_hdOnClear)(DWORD flags) = nullptr;
+
 typedef IDirect3D9* (WINAPI* Direct3DCreate9Proc)(UINT sdkVersion);
 
 LuxCallbacks* g_luxVelum = nullptr;
@@ -2693,6 +2702,8 @@ int32_t CGxDeviceD3d::ICreateD3dDevice(const CGxFormat& format) {
 // VERIFY: 7e7b165d manual
 // OFFSET: 0x00690150
 void CGxDeviceD3d::IReleaseD3dResources(int32_t freeTextures) {
+    if (g_hdBeforeReleaseD3d) g_hdBeforeReleaseD3d(); // HD: hdFog cvar
+
     this->ITexForceRecreation(freeTextures);
     this->IReleaseD3dShaders(freeTextures);
     this->IReleaseD3dPools(freeTextures);
@@ -3475,6 +3486,7 @@ void CGxDeviceD3d::SceneClear(uint32_t mask, CImVector color) {
         this->IXformSetViewport();
     }
 
+    if (g_hdOnClear) g_hdOnClear(flags); // HD: hdFog diagnostic
     this->m_d3dDevice->Clear(0, nullptr, flags, D3DCOLOR_ARGB(color.a, color.r, color.g, color.b), 1.0f, 0);
 }
 
@@ -3698,7 +3710,16 @@ void CGxDeviceD3d::DeviceRestoreDepthSurface() {
         return;
     }
 
-    this->m_d3dDevice->SetDepthStencilSurface(s_savedDepthSurface);
+    LPDIRECT3DSURFACE9 depthSurface = s_savedDepthSurface;
+    if (g_hdDepthOverride) { // HD: hdFog cvar (the restored depth goes through the same choice)
+        LPDIRECT3DSURFACE9 colorSurface = nullptr;
+        this->m_d3dDevice->GetRenderTarget(0, &colorSurface);
+        g_hdDepthRestoring = true;
+        depthSurface = g_hdDepthOverride(colorSurface, depthSurface);
+        g_hdDepthRestoring = false;
+        if (colorSurface) colorSurface->Release();
+    }
+    this->m_d3dDevice->SetDepthStencilSurface(depthSurface);
 }
 
 // VERIFY: c0ba5e6c manual
@@ -3808,6 +3829,8 @@ void CGxDeviceD3d::DeviceSetRenderTarget(EGxBuffer buffer, CGxTex* texture, uint
     if (this->m_textureTarget[GxBuffers_Depth].m_apiSpecific) {
         depthSurface = static_cast<LPDIRECT3DSURFACE9>(this->m_textureTarget[GxBuffers_Depth].m_apiSpecific);
     }
+
+    if (g_hdDepthOverride) depthSurface = g_hdDepthOverride(colorSurface, depthSurface); // HD: hdFog cvar
 
     this->m_d3dDevice->SetRenderTarget(0, colorSurface);
     this->m_d3dDevice->SetDepthStencilSurface(depthSurface);

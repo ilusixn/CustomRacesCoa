@@ -1,8 +1,12 @@
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/lamp/HdLampHooks.h"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include "Engine/Source/ShaderEffect/ShaderEffect.h"
+#ifdef WOWDECOMP_VULKAN
+namespace HD::VulkanModelLights { void InspectAndFilter(LocalLights&, uint32_t); } // HD: hdModelLightTest (GxVulkan)
+#endif
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
 #include "Engine/Source/Gx/CGxMatrixStack.h"
@@ -305,6 +309,9 @@ void CShaderEffect::SetDefaultShaders(uint32_t lightCount) {
 // OFFSET: 0x008731C0
 void CShaderEffect::SetLightingEnabled(int32_t enabled) {
     CShaderEffect::s_lightEnabled = enabled;
+#ifdef WOWDECOMP_VULKAN
+    HD::Lamp::Native::SnapshotDraw(0); // clear metadata also for unlit/early-return draws
+#endif
 
     if (!CShaderEffect::s_enableShaders) {
         GxRsSet(GxRs_Lighting, enabled);
@@ -591,9 +598,17 @@ void CShaderEffect::SetLocalLighting(CM2Lighting* lighting, int32_t enabled, con
 
     if (CShaderEffect::s_localLightCount) {
         CShaderEffect::ComputeLocalLights(&CShaderEffect::s_localLights, CShaderEffect::s_localLightCount, lighting->m_lights, origin);
+    }
+#ifdef WOWDECOMP_VULKAN
+    HD::VulkanModelLights::InspectAndFilter(CShaderEffect::s_localLights, CShaderEffect::s_localLightCount); // HD: no-op off Vulkan
+#endif
+    if (CShaderEffect::s_localLightCount) {
         GxShaderConstantsSet(GxSh_Vertex, 17, reinterpret_cast<const float*>(&CShaderEffect::s_localLights), sizeof(LocalLights) / sizeof(C4Vector));
     }
 
+#ifdef WOWDECOMP_VULKAN
+    HD::Lamp::Native::SnapshotDraw(HD::Lamp::Native::SlotMask(lighting,enabled!=0));
+#endif
     CShadowCache::SetShadowMapGenericInterior(lighting->m_flags & 8);
 }
 

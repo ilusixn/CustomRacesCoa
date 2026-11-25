@@ -1,37 +1,24 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdMapObj.cpp: its building (WMO) shaders, the 3.3.5 MapObj shaders rewritten in HLSL with WoW
-// Forever's lighting on exterior-lit batches, the HLSL and family tables below unchanged, compiled at start-up by the
-// system's d3dcompiler_47 and swapped into the client's MapObj CGxShaders (HdShaderSwap.h) when the Vulkan backend has
-// their translated modules. Only with visuals 2.
 #include "WoW/Source/WorldClient/HD/HdMapObj.h"
-
-#include <windows.h>
-#include <d3dcompiler.h>
-
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <mutex>
 #include <thread>
 #include <vector>
-
+#include <windows.h>
+#include <d3d9.h>
+#include <d3dcompiler.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
 #include "Engine/Source/Gx/Gx.h"
+#include "Engine/Source/Gx/Types.h"
+#include "WoW/Source/WorldClient/HD/HdGxShader.h"
 #include "Engine/Source/ShaderEffect/ShaderEffect.h"
-#include "WoW/Source/Ui/OptionCVars.h"
-#include "WoW/Source/Ui/Visuals.h"
-#include "Engine/Source/Model2/M2Scene.h"
-#include "Engine/Source/Tempest/C3Vector.h"
-#include "Engine/Source/Tempest/CAaSphere.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
-#include "WoW/Source/WorldClient/HD/HdLights.h"
-#include "WoW/Source/WorldClient/HD/HdShaderSwap.h"
-#include "WoW/Source/WorldClient/World.h"
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
 
 namespace {
@@ -101,8 +88,7 @@ float4 cHdLight       : register(c49);  // z = 1 Forever lighting on this batch 
 float4 cHdLight2      : register(c50);  // x = ambient strength in Forever lighting (1 = the ambient as it is)
 float4 cHdHorizon     : register(c51);  // rgb = Forever's horizon ambient / its sky ambient, per channel
 float4 cHdGround      : register(c52);  // rgb = Forever's ground ambient / its sky ambient, per channel
-float4 cHdUp          : register(c53);  // xyz = world up (0, 0, 1) in view space (the hemisphere axis), w = 1 when the pixel
-                                        // shader does the point lights (hdLights): they are left out of the ambient here
+float4 cHdUp          : register(c53);  // xyz = world up (0, 0, 1) in view space (the hemisphere axis)
 
 #if LIGHTS
 // local light i at view position vp, normal n; k = its constant, linear and quadratic attenuation
@@ -199,7 +185,7 @@ void main(
         float3 sky = cAmbient.xyz * cHdLight2.x;
         float3 horizon = sky * cHdHorizon.xyz;
         float3 hemi = horizon + (sky - horizon) * saturate(up) + (sky * cHdGround.xyz - horizon) * saturate(-up);
-        float3 ambient = hemi * (nl * 0.2 + 0.9) + points * (1.0 - cHdUp.w);
+        float3 ambient = hemi * (nl * 0.2 + 0.9) + points;
         float3 direct = cDiffuse.xyz * saturate(nl);
         // like 3.3.5 (saturate of the light), a channel never goes over 1: both parts are scaled down together
         float3 fit = 1.0 / max(ambient + direct, 1.0);
@@ -261,9 +247,9 @@ void main(
 //   SHADOW 0 none, 1 player shadow, 2 player shadow + 3 sun bands, 3 near cascade + 3 sun bands; PCF 1 = hardware
 //   depth compare (D24) instead of the R32F manual compare; ALPHA_TEST 1 = discard below c2.w in the shader.
 // COLOR1.rgb comes from the HD vertex shader: the sun's light (Forever lighting only).
-// With c16.x = 0 it computes exactly what the 3.3.5 shader does: the shadow S darkens the whole light to 70%.
-// With c16.x = 1 (exterior-lit batch, Forever lighting) the sun is cut fully by the shadow and the ambient (COLOR0)
-// is left alone: light = saturate(COLOR0 + COLOR1 * S). c16.y = 1 is the test view: only the sun after the shadow.
+// With c15.x = 0 it computes exactly what the 3.3.5 shader does: the shadow S darkens the whole light to 70%.
+// With c15.x = 1 (exterior-lit batch, Forever lighting) the sun is cut fully by the shadow and the ambient (COLOR0)
+// is left alone: light = saturate(COLOR0 + COLOR1 * S). c15.y = 1 is the test view: only the sun after the shadow.
 #ifndef KIND
 #define KIND 0
 #endif
@@ -283,10 +269,7 @@ float4 cFogColor     : register(c2);   // rgb = fog colour, w = alpha reference 
 float4 cCutoff       : register(c3);   // view-space plane: past it the shadow fades out
 float4 cSunDirView   : register(c4);   // view-space sun direction (shadow facing term)
 float4 cPcfOffset[8] : register(c5);   // xy = PCF tap offsets in shadow-map UV (c5..c12)
-float4 cHdPs         : register(c16);  // HD: x = 1 Forever lighting on this batch, y = 1 test view, z = point light count (0..8),
-                                       // w = 1 lights test view (only the point lights)
-float4 cHdLight[32]  : register(c17);  // HD lights, 4 registers each, positions in VIEW space (HdLights.h, the terrain's layout)
-// (not c15: the Vulkan backend overwrites pixel c14 and c15 with its fixed-function fog at every draw)
+float4 cHdPs         : register(c15);  // HD: x = 1 Forever lighting on this batch, y = 1 test view
 
 sampler2D sTex0      : register(s0);
 #if TWO_TEX
@@ -309,32 +292,6 @@ float Tap(sampler2D s, float2 uv, float z)
 #else
     return step(z, tex2Dlod(s, float4(uv, 0.0, 0.0)).x);
 #endif
-}
-
-// One point light at view position p, unit normal n: WoW Forever's lightbufferomni.bls maths (the terrain's HdPointLight).
-float3 HdPointLight(float3 p, float3 n, float4 l0, float4 l1, float4 l2, float4 l3)
-{
-    float3 l = l0.xyz - p;
-    float d2 = dot(l, l);
-    float inv = rsqrt(d2);
-    float d = inv * d2;
-    float nl = max(dot(l, n) * inv, 0.0);
-    float3 c;
-    if (l0.w > 0.5) {
-        c = l1.xyz * (nl / ((inv * 0.7 + 0.03) * d2));
-    } else {
-        float a = 1.0 - saturate((d - l1.w) * l2.w);
-        float t = saturate(d * l3.x + l3.y);
-        t = t * t * (3.0 - t * 2.0);
-        c = (l2.xyz + (l1.xyz - l2.xyz) * t) * (a * a * nl);
-    }
-    return c * saturate((l3.z - d) * l3.w);
-}
-
-// Forever: the light buffer is added in linear space to the light, then back
-float3 HdCombine(float3 light, float3 buffer)
-{
-    return pow(pow(max(light, 0.0), 2.2) + buffer, 1.0 / 2.2);
 }
 
 // centre + offsets 0,2,4,6 ; returns the SUM (0..5)
@@ -473,28 +430,9 @@ void main(
         light = saturate(iColor.xyz + iColor2.xyz * S);
     }
 
-    // ---- HD lights: Forever's light buffer for this pixel (shadowed variants only: they carry the view position and normal)
-    float3 buffer = float3(0.0, 0.0, 0.0);
-#if SHADOW
-    [branch] if (cHdPs.z > 0.5) {
-        float3 nv = normalize(iNormal);
-        buffer = HdPointLight(iViewPos, nv, cHdLight[0], cHdLight[1], cHdLight[2], cHdLight[3]);
-        [branch] if (cHdPs.z > 1.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[4], cHdLight[5], cHdLight[6], cHdLight[7]);
-        [branch] if (cHdPs.z > 2.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[8], cHdLight[9], cHdLight[10], cHdLight[11]);
-        [branch] if (cHdPs.z > 3.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[12], cHdLight[13], cHdLight[14], cHdLight[15]);
-        [branch] if (cHdPs.z > 4.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[16], cHdLight[17], cHdLight[18], cHdLight[19]);
-        [branch] if (cHdPs.z > 5.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[20], cHdLight[21], cHdLight[22], cHdLight[23]);
-        [branch] if (cHdPs.z > 6.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[24], cHdLight[25], cHdLight[26], cHdLight[27]);
-        [branch] if (cHdPs.z > 7.5) buffer = buffer + HdPointLight(iViewPos, nv, cHdLight[28], cHdLight[29], cHdLight[30], cHdLight[31]);
-    }
-#endif
-
     // ---- combine (3.3.5: 2 x texture x light, + the environment term, then the fog)
     float3 col = t.xyz * light;
     col = col + col;
-#if SHADOW
-    [branch] if (cHdPs.z > 0.5) col = t.xyz * HdCombine(light * 2.0, buffer);
-#endif
 #if KIND == 2
     col = col + t.w * tex2D(sTex1, iTex1).xyz;
 #endif
@@ -504,8 +442,6 @@ void main(
     oColor = float4((col - cFogColor.xyz) * iFog + cFogColor.xyz, alpha);
     // HD: test view (hdWmoLight 3): only the sun after the shadow, no texture, no ambient, no fog
     if (cHdPs.y > 0.5) oColor.xyz = iColor2.xyz * S * 2.0;
-    // HD: lights test view (hdLights 3): only the point lights (gamma encoded), no texture, no fog
-    if (cHdPs.w > 0.5) oColor.xyz = pow(buffer, 1.0 / 2.2);
 }
 )HLSL";
 
@@ -538,24 +474,34 @@ void main(
     const int32_t kPixelKinds = 5;
     const int32_t kOursMark = 0x4844574D; // 'HDWM' in CGxShader::unused_0028: the shader holds our code
 
-
     enum { StateIdle, StateCompiling, StateReady, StateFailed };
 
     std::atomic<int32_t> s_state(StateIdle);
-    std::vector<uint8_t> s_vertexCode[7][kVertexCodes];  // written by the compile threads before s_state = StateReady
+    std::vector<uint8_t> s_vertexCode[7][kVertexCodes]; // written by the compile thread before s_state = StateReady
     std::vector<uint8_t> s_pixelCode[kPixelKinds][16];
-    char s_threadInfo[260] = "";   // written by the compile thread before s_state changes to Ready/Failed
-    char s_refusedInfo[200] = "";  // a MapObj shader we cannot replace: then none is replaced this run (all or nothing)
-    int32_t s_inUse = 0;           // shaders holding our code right now (shown in hdWmoInfo)
-    char s_shownInfo[500] = "";
+    char s_threadInfo[260] = "";             // written by the compile thread before s_state changes to Ready/Failed
+    char s_refusedInfo[200] = "";            // a MapObj shader we cannot replace: then none is replaced (all or nothing)
+    int32_t s_shownState = -1;
+    int32_t s_inUse = 0;                     // shaders holding our code right now (shown in hdWmoInfo)
 
-    std::map<CGxShader*, std::vector<uint8_t>> s_original;  // Blizzard's code of each shader we changed
+    std::map<CGxShader*, std::vector<uint8_t> > s_original; // Blizzard's code of each shader we changed
+    struct Retired { IUnknown* object; ULONGLONG time; };
+    std::vector<Retired> s_retired;          // D3D shaders we replaced, released a little later (may still be bound)
 
     CVar* s_light = nullptr;
     CVar* s_info = nullptr;
 
+    void RegisterCVars() {
+        static bool registered = false;
+        if (registered) return;
+        registered = true;
+        HD::ShaderCVars(); // HD: hdShaderDump
+        s_light = CVar::Register("hdWmoLight", "HD: 1 = WoW Forever lighting on buildings (exterior-lit parts), 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_info = CVar::Register("hdWmoInfo", "HD: hdWmoLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
     // Our code index for vertex slot p (0..89): unlit ignores the light count, light counts 5..14 repeat 0..4
-    // (Blizzard's slots hold identical bytecode there).
+    // (Blizzard's slots hold identical bytecode there, checked by test_wmo_vs.py).
     int32_t VertexCode(int32_t p) {
         int32_t lit = p & 1;
         int32_t shadow = p / 30;
@@ -569,30 +515,24 @@ void main(
         macros[i].Definition = values[i];
     }
 
-    // One permutation; false (and the reason in s_threadInfo, once) when it does not compile.
-    bool Compile(D3DCompileFn compile, const char* source, const char* name, const D3D_SHADER_MACRO* macros, const char* profile,
-                 std::vector<uint8_t>& out, const char* what, int32_t index, std::mutex& errorLock, std::atomic<bool>& failed) {
+    bool Compile(D3DCompileFn compile, const char* source, const char* name, const D3D_SHADER_MACRO* macros, const char* profile, std::vector<uint8_t>& out, const char* what, int32_t index) {
         ID3DBlob* code = nullptr;
         ID3DBlob* errors = nullptr;
         HRESULT hr = compile(source, strlen(source), name, macros, nullptr, "main", profile, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-        const bool ok = SUCCEEDED(hr) && code;
-        if (!ok) {
-            std::lock_guard<std::mutex> lock(errorLock);
-            if (!failed.exchange(true)) {
-                snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", what, index,
-                         errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
-            }
-        } else {
-            const uint8_t* bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
-            out.assign(bytes, bytes + code->GetBufferSize());
+        if (FAILED(hr) || !code) {
+            snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", what, index, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
+            if (errors) errors->Release();
+            if (code) code->Release();
+            return false;
         }
         if (errors) errors->Release();
-        if (code) code->Release();
-        return ok;
+        const uint8_t* bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
+        out.assign(bytes, bytes + code->GetBufferSize());
+        code->Release();
+        return true;
     }
 
-    // Compile threads: every permutation (126 vertex, 80 pixel), all or nothing, spread over the cores. The translated
-    // modules come from this same system d3dcompiler_47's output (Tools/HdMaterials), so the md5s match on this machine.
+    // Compile thread: every permutation, all or nothing.
     void CompileAll() {
         ULONGLONG start = GetTickCount64();
         HMODULE module = LoadLibraryA("d3dcompiler_47.dll");
@@ -602,62 +542,56 @@ void main(
             s_state.store(StateFailed);
             return;
         }
-        const int32_t vertexJobs = 7 * kVertexCodes;
-        const int32_t jobs = vertexJobs + kPixelKinds * 16;
-        std::atomic<int32_t> next(0);
-        std::atomic<bool> failed(false);
-        std::mutex errorLock;
-        auto worker = [&]() {
-            for (int32_t job = next++; job < jobs && !failed.load(); job = next++) {
-                if (job < vertexJobs) {
-                    const int32_t family = job / kVertexCodes;
-                    const int32_t c = job % kVertexCodes;
-                    const VertexFamily& f = kVertexFamilies[family];
-                    int32_t lit = c >= 3;
-                    int32_t shadow = lit ? (c - 3) / 5 : c;
-                    int32_t lights = lit ? (c - 3) % 5 : 0;
-                    D3D_SHADER_MACRO macros[8];
-                    char values[7][4];
-                    SetMacro(macros, 0, "UNIFIED", f.unified, values);
-                    SetMacro(macros, 1, "REFL", f.refl, values);
-                    SetMacro(macros, 2, "SPECULAR", f.specular, values);
-                    SetMacro(macros, 3, "COMP", f.comp, values);
-                    SetMacro(macros, 4, "LIT", lit, values);
-                    SetMacro(macros, 5, "LIGHTS", lights, values);
-                    SetMacro(macros, 6, "SHADOW", shadow, values);
-                    macros[7].Name = nullptr;
-                    macros[7].Definition = nullptr;
-                    Compile(compile, kVertexShader, "HdMapObjVS", macros, "vs_3_0", s_vertexCode[family][c], f.name, c, errorLock, failed);
-                } else {
-                    const int32_t kind = (job - vertexJobs) / 16;
-                    const int32_t p = (job - vertexJobs) % 16;
-                    D3D_SHADER_MACRO macros[5];
-                    char values[4][4];
-                    SetMacro(macros, 0, "KIND", kind, values);
-                    SetMacro(macros, 1, "SHADOW", p & 3, values);
-                    SetMacro(macros, 2, "PCF", (p >> 2) & 1, values);
-                    SetMacro(macros, 3, "ALPHA_TEST", p >> 3, values);
-                    macros[4].Name = nullptr;
-                    macros[4].Definition = nullptr;
-                    Compile(compile, kPixelShader, "HdMapObjPS", macros, "ps_3_0", s_pixelCode[kind][p], "MapObj pixel kind", kind * 16 + p,
-                            errorLock, failed);
+        int32_t total = 0;
+        for (int32_t family = 0; family < 7; family++) {
+            const VertexFamily& f = kVertexFamilies[family];
+            for (int32_t c = 0; c < kVertexCodes; c++) {
+                int32_t lit = c >= 3;
+                int32_t shadow = lit ? (c - 3) / 5 : c;
+                int32_t lights = lit ? (c - 3) % 5 : 0;
+                D3D_SHADER_MACRO macros[8];
+                char values[7][4];
+                SetMacro(macros, 0, "UNIFIED", f.unified, values);
+                SetMacro(macros, 1, "REFL", f.refl, values);
+                SetMacro(macros, 2, "SPECULAR", f.specular, values);
+                SetMacro(macros, 3, "COMP", f.comp, values);
+                SetMacro(macros, 4, "LIT", lit, values);
+                SetMacro(macros, 5, "LIGHTS", lights, values);
+                SetMacro(macros, 6, "SHADOW", shadow, values);
+                macros[7].Name = nullptr;
+                macros[7].Definition = nullptr;
+                if (!Compile(compile, kVertexShader, "HdMapObjVS", macros, "vs_3_0", s_vertexCode[family][c], f.name, c)) {
+                    s_state.store(StateFailed);
+                    return;
                 }
+                HD::ShaderDump("HdMapObj", false, family, c, &s_vertexCode[family][c][0], s_vertexCode[family][c].size()); // HD
+                total++;
             }
-        };
-        const unsigned cores = std::thread::hardware_concurrency();
-        std::vector<std::thread> threads(cores > 2 ? cores - 1 : 1);
-        for (std::thread& t : threads) t = std::thread(worker);
-        for (std::thread& t : threads) t.join();
-        if (failed.load()) {
-            s_state.store(StateFailed);
-            return;
         }
-        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms on %u threads", jobs,
-                 static_cast<uint32_t>(GetTickCount64() - start), static_cast<uint32_t>(threads.size()));
+        for (int32_t kind = 0; kind < kPixelKinds; kind++) {
+            for (int32_t p = 0; p < 16; p++) {
+                D3D_SHADER_MACRO macros[5];
+                char values[4][4];
+                SetMacro(macros, 0, "KIND", kind, values);
+                SetMacro(macros, 1, "SHADOW", p & 3, values);
+                SetMacro(macros, 2, "PCF", (p >> 2) & 1, values);
+                SetMacro(macros, 3, "ALPHA_TEST", p >> 3, values);
+                macros[4].Name = nullptr;
+                macros[4].Definition = nullptr;
+                if (!Compile(compile, kPixelShader, "HdMapObjPS", macros, "ps_3_0", s_pixelCode[kind][p], "MapObj pixel kind", kind * 16 + p)) {
+                    s_state.store(StateFailed);
+                    return;
+                }
+                HD::ShaderDump("HdMapObj", true, kind, p, &s_pixelCode[kind][p][0], s_pixelCode[kind][p].size()); // HD
+                total++;
+            }
+        }
+        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms", total, static_cast<uint32_t>(GetTickCount64() - start));
         s_state.store(StateReady);
     }
 
     void ShowState(int32_t state) {
+        s_shownState = state;
         if (!s_info) return;
         char text[500];
         if (state == StateCompiling) snprintf(text, sizeof(text), "compiling (Blizzard shaders until done)");
@@ -665,14 +599,39 @@ void main(
         else if (state == StateReady && s_refusedInfo[0]) snprintf(text, sizeof(text), "%s; %s", s_threadInfo, s_refusedInfo);
         else if (state == StateReady) snprintf(text, sizeof(text), "%s, %d in use", s_threadInfo, s_inUse);
         else snprintf(text, sizeof(text), "%s", s_threadInfo);
-        if (!strcmp(text, s_shownInfo)) return;
-        snprintf(s_shownInfo, sizeof(s_shownInfo), "%s", text);
         s_info->Set(text, true, false, false, false);
     }
 
-    // Our code for this shader, found from its name "<family>:<slot>" (CGxDevice::ShaderCreate); null if it is not a
-    // MapObj shader we know, not shader model 3 code, or code the device has no translated module for (then written to
-    // hd-pending for Tools/HdMaterials).
+    void ReleaseRetired(bool all) {
+        if (s_retired.empty()) return;
+        ULONGLONG now = GetTickCount64();
+        size_t kept = 0;
+        for (size_t i = 0; i < s_retired.size(); i++) {
+            if (all || now - s_retired[i].time > 2000) s_retired[i].object->Release();
+            else s_retired[kept++] = s_retired[i];
+        }
+        s_retired.resize(kept);
+    }
+
+    // New code for this shader; its D3D object is made again from it the next time it is bound.
+    void SetCode(CGxShader* shader, const uint8_t* data, uint32_t size) {
+        if (shader->m_apiSpecific && HD::ShaderObjectOwnedByDevice()) {
+            shader->m_apiSpecific = nullptr; // HD: Vulkan: the translator's record, the device's own
+        }
+        if (shader->m_apiSpecific) {
+            // the device may still have it bound for this frame: release it a little later
+            Retired retired = { static_cast<IUnknown*>(shader->m_apiSpecific), GetTickCount64() };
+            s_retired.push_back(retired);
+            shader->m_apiSpecific = nullptr;
+        }
+        shader->m_loaded = 0;
+        shader->m_valid = 0;
+        shader->m_code.SetCount(size);
+        memcpy(shader->m_code.m_data, data, size);
+    }
+
+    // Our code for this shader, found from its name "<family>:<slot>" (CGxDevice::ShaderCreate); null if it is not
+    // a MapObj shader we know, or not shader model 3 code (a ps_2_x or OpenGL device keeps Blizzard's shaders).
     const std::vector<uint8_t>* OurCode(CGxShader* shader, bool vertex) {
         const char* key = shader->m_key.m_str;
         const char* colon = key ? strchr(key, ':') : nullptr;
@@ -682,32 +641,24 @@ void main(
         uint32_t version = vertex ? 0xFFFE0300u : 0xFFFF0300u;
         if (shader->m_code.Count() < 4 || *reinterpret_cast<const uint32_t*>(shader->m_code.m_data) != version) return nullptr;
         const std::vector<uint8_t>* code = nullptr;
-        char name[48] = "";
         if (vertex) {
             for (int32_t i = 0; i < 7 && !code; i++) {
-                if (strlen(kVertexFamilies[i].name) == length && !strncmp(key, kVertexFamilies[i].name, length) && slot >= 0 && slot < 90) {
-                    code = &s_vertexCode[i][VertexCode(slot)];
-                    snprintf(name, sizeof(name), "HdMapObj-v-%d-%d", i, VertexCode(slot));
-                }
+                if (strlen(kVertexFamilies[i].name) == length && !strncmp(key, kVertexFamilies[i].name, length) && slot >= 0 && slot < 90) code = &s_vertexCode[i][VertexCode(slot)];
             }
         } else {
             for (int32_t i = 0; i < 7 && !code; i++) {
-                if (strlen(kPixelFamilies[i].name) == length && !strncmp(key, kPixelFamilies[i].name, length) && slot >= 0 && slot < 16) {
-                    code = &s_pixelCode[kPixelFamilies[i].kind][slot];
-                    snprintf(name, sizeof(name), "HdMapObj-p-%d-%d", kPixelFamilies[i].kind, slot);
-                }
+                if (strlen(kPixelFamilies[i].name) == length && !strncmp(key, kPixelFamilies[i].name, length) && slot >= 0 && slot < 16) code = &s_pixelCode[kPixelFamilies[i].kind][slot];
             }
         }
-        if (!code || code->size() < 4 || !HD::ShaderUsable(code->data(), code->size(), name)) return nullptr;
-        return code;
+        if (code && code->size() >= 4 && !HD::ShaderKnown(&(*code)[0], code->size())) return nullptr; // HD: Vulkan, untranslated
+        return code && code->size() >= 4 ? code : nullptr;
     }
 
-    // All or nothing: one MapObj shader we cannot replace and every one goes back to Blizzard's (else a shared vertex
-    // shader would flip between ours and Blizzard's from one batch to the next). Returns false then.
+    // All or nothing: one MapObj shader we cannot replace and every one goes back to Blizzard's (else a shared
+    // vertex shader would flip between ours and Blizzard's from one batch to the next). Returns false then.
     bool Replaceable(CGxShader* shader, bool vertex) {
         if (shader->unused_0028 == kOursMark || OurCode(shader, vertex)) return true;
-        snprintf(s_refusedInfo, sizeof(s_refusedInfo), "refused %s (not translated yet: run Tools/HdMaterials/install_hd_shaders.py, restart), Blizzard shaders kept",
-                 shader->m_key.m_str ? shader->m_key.m_str : "(no name)");
+        snprintf(s_refusedInfo, sizeof(s_refusedInfo), "refused %s, Blizzard shaders kept", shader->m_key.m_str ? shader->m_key.m_str : "(no name)");
         return false;
     }
 
@@ -715,44 +666,25 @@ void main(
     bool Apply(CGxShader* shader, bool vertex, bool want) {
         bool ours = shader->unused_0028 == kOursMark;
         if (want == ours) return ours;
+        ReleaseRetired(false);
         if (!want) {
-            auto it = s_original.find(shader);
-            if (it != s_original.end() && !it->second.empty()) HD::ShaderSetCode(shader, it->second.data(), static_cast<uint32_t>(it->second.size()));
+            std::map<CGxShader*, std::vector<uint8_t> >::iterator it = s_original.find(shader);
+            if (it != s_original.end() && !it->second.empty()) SetCode(shader, &it->second[0], static_cast<uint32_t>(it->second.size()));
             shader->unused_0028 = 0;
             s_inUse--;
             return false;
         }
         const std::vector<uint8_t>* code = OurCode(shader, vertex);
-        if (!code) return false;  // checked by Replaceable before
+        if (!code) return false; // checked by Replaceable before
         s_original[shader].assign(shader->m_code.m_data, shader->m_code.m_data + shader->m_code.Count());
-        HD::ShaderSetCode(shader, code->data(), static_cast<uint32_t>(code->size()));
+        SetCode(shader, &(*code)[0], static_cast<uint32_t>(code->size()));
         shader->unused_0028 = kOursMark;
         s_inUse++;
         return true;
     }
 
-    // Once: every permutation the device lacks goes to hd-pending, so one install covers every building.
-    void OfferAll() {
-        static bool s_offered = false;
-        if (s_offered) return;
-        s_offered = true;
-        char name[48];
-        for (int32_t family = 0; family < 7; family++) {
-            for (int32_t c = 0; c < kVertexCodes; c++) {
-                snprintf(name, sizeof(name), "HdMapObj-v-%d-%d", family, c);
-                HD::ShaderUsable(s_vertexCode[family][c].data(), s_vertexCode[family][c].size(), name);
-            }
-        }
-        for (int32_t kind = 0; kind < kPixelKinds; kind++) {
-            for (int32_t p = 0; p < 16; p++) {
-                snprintf(name, sizeof(name), "HdMapObj-p-%d-%d", kind, p);
-                HD::ShaderUsable(s_pixelCode[kind][p].data(), s_pixelCode[kind][p].size(), name);
-            }
-        }
-    }
-
-    // World up (0, 0, 1) in view space, the hemisphere axis (rows a, b, c of the view matrix as in
-    // CShaderEffect::SetGlobalLighting: a direction d goes to d.x * a + d.y * b + d.z * c).
+    // HD: world up (0, 0, 1) in view space, the hemisphere axis (rows a, b, c of the view matrix as in
+    // CShaderEffect::SetGlobalLighting: a direction d goes to d.x * a + d.y * b + d.z * c)
     void ViewUp(float* up) {
         C44Matrix view;
         GxXformView(view);
@@ -763,20 +695,13 @@ void main(
         if (length > 0.0f) {
             for (int32_t i = 0; i < 3; i++) up[i] /= length;
         } else {
-            up[0] = 0.0f;
-            up[1] = 0.0f;
-            up[2] = 1.0f;
+            up[0] = 0.0f; up[1] = 0.0f; up[2] = 1.0f;
         }
     }
 }
 
-void HD::RegisterMapObjCVars() {
-    if (s_light) return;
-    s_light = OptionCVars::Register("hdWmoLight", "HD: 1 = WoW Forever lighting on buildings (exterior-lit parts), 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", "1");
-    s_info = CVar::Register("hdWmoInfo", "HD: hdWmoLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-}
-
 void HD::MapObjShadersStart() {
+    RegisterCVars();
     int32_t expected = StateIdle;
     if (!s_state.compare_exchange_strong(expected, StateCompiling)) return;
     std::thread(CompileAll).detach();
@@ -787,13 +712,14 @@ void HD::MapObjShaders(CShaderEffect* effect, uint32_t vertexPermute, uint32_t p
     CGxShader* vs = effect->m_vertexShaders[vertexPermute];
     CGxShader* ps = effect->m_pixelShaders[pixelPermute];
     if (!vs || !ps) return;
-    if (s_state.load() == StateIdle) HD::MapObjShadersStart();  // in case CMapObj::Initialize did not start it
+    RegisterCVars();
+    if (s_state.load() == StateIdle) HD::MapObjShadersStart(); // in case CMapObj::Initialize did not start it
     int32_t state = s_state.load();
-    ShowState(state);
+    if (state != s_shownState) ShowState(state);
 
-    int32_t mode = OptionCVars::Int(s_light, 0, 3, 1);
-    bool want = state == StateReady && mode != 0 && Visuals::Current() == Visuals::AzerothRemastered && !s_refusedInfo[0];
-    if (want) OfferAll();
+    bool d3d9 = HD::ShaderSwapDevice(); // HD: D3D9, or Vulkan through the translated modules
+    int32_t mode = s_light ? s_light->m_intValue : 1;
+    bool want = state == StateReady && mode != 0 && d3d9 && !s_refusedInfo[0];
     bool wasOurs = vs->unused_0028 == kOursMark && ps->unused_0028 == kOursMark;
     int32_t inUse = s_inUse;
     if (want && (!Replaceable(vs, true) || !Replaceable(ps, false))) {
@@ -811,7 +737,7 @@ void HD::MapObjShaders(CShaderEffect* effect, uint32_t vertexPermute, uint32_t p
     if (s_inUse != inUse || ours != wasOurs) ShowState(state);
     if (!ours) return;
 
-    // Constants of our shaders, every batch (the terrain and other batches use the same registers).
+    // HD: constants of our shaders, every batch (the terrain and other batches use the same registers)
     bool exteriorLit = lightingMode == 1 || lightingMode == 2;
     bool forever = exteriorLit && (mode == 1 || mode == 3);
     bool test = forever && mode == 3;
@@ -820,51 +746,24 @@ void HD::MapObjShaders(CShaderEffect* effect, uint32_t vertexPermute, uint32_t p
     HD::TerrainHemisphere(horizon, ground);
     float up[3];
     ViewUp(up);
-    // hdLights: the nearest lights to the camera, once per frame, moved into view space (a direction d goes to
-    // d.x * a + d.y * b + d.z * c with a, b, c the rows of the view matrix, as in ViewUp). Only for the shadowed pixel
-    // variants (they carry the view position and normal); the 3.3.5 per-vertex lights are then left out of the ambient.
-    int32_t lights = forever && mode == 1 ? HD::LightsMode() : 0;
-    bool perPixel = (lights == 1 || lights == 3) && (pixelPermute & 3) != 0 && World::s_m2Scene;
-    float pixel[4 + 16 * HD::kLightsBuilding];
-    int32_t count = 0;
-    if (perPixel) {
-        static uint32_t s_stamp = 0xFFFFFFFFu;
-        static int32_t s_count = 0;
-        static float s_lights[16 * HD::kLightsBuilding];
-        const C3Vector& camera = CWorldScene::s_activeWorldView;
-        if (World::s_m2Scene->m_frameStamp != s_stamp) {
-            s_stamp = World::s_m2Scene->m_frameStamp;
-            CAaSphere around;
-            around.c = camera;
-            around.r = 60.0f;
-            s_count = HD::LightsForSphere(World::s_m2Scene, camera, around, s_lights, HD::kLightsBuilding);
-        }
-        C44Matrix view;
-        GxXformView(view);
-        count = s_count;
-        for (int32_t k = 0; k < count; k++) {
-            float* l = pixel + 4 + 16 * k;
-            const float* d = s_lights + 16 * k;
-            memcpy(l, d, 16 * sizeof(float));
-            l[0] = d[0] * view.a0 + d[1] * view.b0 + d[2] * view.c0;
-            l[1] = d[0] * view.a1 + d[1] * view.b1 + d[2] * view.c1;
-            l[2] = d[0] * view.a2 + d[1] * view.b2 + d[2] * view.c2;
-        }
-    }
-    float vertex[20] = {};
-    vertex[2] = forever ? 1.0f : 0.0f;       // c49.z Forever lighting on this batch
-    vertex[3] = test ? 1.0f : 0.0f;          // c49.w test view (read by the pixel shader through c16.y)
-    vertex[4] = HD::LightAmbientStrength();  // c50.x
+    float vertex[20];
+    vertex[0] = 0.0f;
+    vertex[1] = 0.0f;
+    vertex[2] = forever ? 1.0f : 0.0f; // c49.z Forever lighting on this batch
+    vertex[3] = test ? 1.0f : 0.0f;    // c49.w test view (read by the pixel shader through c15.y)
+    vertex[4] = HD::LightAmbientStrength(); // c50.x
+    vertex[5] = 0.0f;
+    vertex[6] = 0.0f;
+    vertex[7] = 0.0f;
     for (int32_t c = 0; c < 3; c++) {
-        vertex[8 + c] = horizon[c];  // c51
-        vertex[12 + c] = ground[c];  // c52
-        vertex[16 + c] = up[c];      // c53
+        vertex[8 + c] = horizon[c];     // c51
+        vertex[12 + c] = ground[c];     // c52
+        vertex[16 + c] = up[c];         // c53
     }
-    vertex[19] = perPixel ? 1.0f : 0.0f;  // c53.w: the pixel shader does the point lights
+    vertex[11] = 0.0f;
+    vertex[15] = 0.0f;
+    vertex[19] = 0.0f;
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, vertex, 5);
-    pixel[0] = forever ? 1.0f : 0.0f;
-    pixel[1] = test ? 1.0f : 0.0f;
-    pixel[2] = static_cast<float>(count);
-    pixel[3] = perPixel && lights == 3 ? 1.0f : 0.0f;
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, pixel, 1 + 4 * count);
+    float pixel[4] = { forever ? 1.0f : 0.0f, test ? 1.0f : 0.0f, 0.0f, 0.0f };
+    HD::PixelConstantsSet(15, pixel, 1); // HD: also the vertex row the Vulkan modules read
 }

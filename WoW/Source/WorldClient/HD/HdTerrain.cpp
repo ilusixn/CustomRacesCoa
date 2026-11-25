@@ -1,35 +1,29 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Azeroth Remastered's HdTerrain.cpp: its terrain shaders (the 3.3.5 terrain shaders rewritten in HLSL, with WoW Forever's
-// terrain lighting), the HLSL below unchanged, compiled at start-up by the system's d3dcompiler_47 and put into the
-// client's terrain CGxShaders (HdShaderSwap.h) when the Vulkan backend has their translated modules. Only with visuals 2.
-// hdLights (HdLights.cpp): the pixel shader lights the ground with the lamps per pixel.
+#include "WoW/Source/WorldClient/HD/HdDayNightMath.h"
+#include "WoW/Source/WorldClient/HD/HdTime.h"
+#include "Engine/Source/Gx/CGxDeviceVulkan/hd/lamp/HdLampHooks.h"
 #include "WoW/Source/WorldClient/HD/HdTerrain.h"
-
-#include <windows.h>
-#include <d3dcompiler.h>
-
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
-#include <mutex>
 #include <thread>
 #include <vector>
-
+#include <windows.h>
+#include <d3d9.h>
+#include <d3dcompiler.h>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "Engine/Source/ConsoleBase/Types.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "Engine/Source/Gx/CGxDevice/CGxShader.h"
-#include "Engine/Source/Tempest/C3Vector.h"
-#include "Engine/Source/Tempest/CAaSphere.h"
+#include "Engine/Source/Gx/Types.h"
+#include "WoW/Source/WorldClient/HD/HdGxShader.h"
+#include "Engine/Source/Tempest/C3Vector.h" // HD: hdLights
+#include "Engine/Source/Tempest/CAaSphere.h" // HD: hdLights
 #include "WoW/Source/DB/Rec/LightRec.h"
-#include "WoW/Source/Ui/OptionCVars.h"
-#include "WoW/Source/Ui/Visuals.h"
-#include "WoW/Source/WorldClient/DayNight.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/HD/HdForever.h"
-#include "WoW/Source/WorldClient/HD/HdLights.h"
-#include "WoW/Source/WorldClient/HD/HdShaderSwap.h"
+#include "WoW/Source/WorldClient/HD/HdLights.h" // HD: hdLights
 
 namespace {
     // Terrain vertex shader. Source of truth: the 3.3.5 shader rewritten from its bytecode (Shaders\Vertex\vs_3_0\
@@ -627,31 +621,42 @@ void main(
 
     // Families of compiled code: 0 = vertex (128), 1 = Terrain1 (32), 2 = Terrain3 (96), 3 = Terrain3_pcf (96)
     const int32_t kFamilyCount[4] = { 128, 32, 96, 96 };
-    const int32_t kOursMark = 0x4844544C;  // 'HDTL' in CGxShader::unused_0028: the shader holds our code
-    const int32_t kUnknownMark = 0x4844544E;  // 'HDTN': our code for it has no translated module: not asked again this run
+    const int32_t kOursMark = 0x4844544C; // 'HDTL' in CGxShader::unused_0028: the shader holds our code
 
     enum { StateIdle, StateCompiling, StateReady, StateFailed };
 
     std::atomic<int32_t> s_state(StateIdle);
-    std::vector<uint8_t> s_code[4][128];    // written by the compile thread before s_state = StateReady
-    char s_threadInfo[260] = "";            // written by the compile thread before s_state changes to Ready/Failed
-    int32_t s_inUse = 0;                    // shaders holding our code right now (shown in hdTerrainInfo)
-    int32_t s_unknown = 0;                  // permutations asked for whose translated module is missing
-    char s_shownInfo[300] = "";
+    std::vector<uint8_t> s_code[4][128];     // written by the compile thread before s_state = StateReady
+    char s_threadInfo[260] = "";             // written by the compile thread before s_state changes to Ready/Failed
+    int32_t s_shownState = -1;
+    int32_t s_inUse = 0;                     // shaders holding our code right now (shown in hdTerrainInfo)
 
-    std::map<CGxShader*, std::vector<uint8_t>> s_original;  // Blizzard's code of each shader we changed
+    std::map<CGxShader*, std::vector<uint8_t> > s_original; // Blizzard's code of each shader we changed
+    struct Retired { IUnknown* object; ULONGLONG time; };
+    std::vector<Retired> s_retired;          // D3D shaders we replaced, released a little later (may still be bound)
 
     CVar* s_light = nullptr;
     CVar* s_hemi = nullptr;
     CVar* s_ambient = nullptr;
     CVar* s_info = nullptr;
 
+    void RegisterCVars() {
+        static bool registered = false;
+        if (registered) return;
+        registered = true;
+        HD::ShaderCVars(); // HD: hdShaderDump
+        s_light = CVar::Register("hdTerrainLight", "HD: 1 = WoW Forever terrain lighting, 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_ambient = CVar::Register("hdLightAmbient", "HD: ambient strength on the ground in Forever lighting, 1 = Forever's (test only)", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_hemi = CVar::Register("hdTerrainHemi", "HD test: 1 = Forever hemisphere ambient, 0 = none (horizon = ground = sky), 2 = ratios frozen", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+        s_info = CVar::Register("hdTerrainInfo", "HD: hdTerrainLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+
     float Clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);
     }
 
-    // Forever's sky, horizon and ground ambient for one light: clear weather blended to storm like the fog does.
-    bool LightAmbients(const LightRec* light, int32_t time, float storm, float (*amb)[3]) {
+    // Forever's sky, horizon and ground ambient for one light: clear weather blended to storm like hdFog does.
+    bool LightAmbients(const LightRec* light, float time, float storm, float (*amb)[3]) {
         if (!HD::ForeverAmbientsAt(light, 0, time, amb[0], amb[1], amb[2])) return false;
         float stormAmb[3][3];
         if (storm > 0.0f && HD::ForeverAmbientsAt(light, 2, time, stormAmb[0], stormAmb[1], stormAmb[2])) {
@@ -662,25 +667,21 @@ void main(
         return true;
     }
 
-    // The horizon / sky and ground / sky ratios (per channel) of Forever's ambients where the camera is: the zone light,
-    // then the nearby area lights blended in by distance, nearest last (the fog's walk). The shader multiplies the
-    // client's ambient (the sky colour) by them. A light Forever has no setting for counts as horizon = ground = sky;
-    // one Forever does not have at all is skipped (this server's own lights, HD::ForeverHasLight).
+    // The horizon / sky and ground / sky ratios (per channel) of Forever's ambients where the camera is: the zone
+    // light, then the nearby area lights blended in by distance, nearest last (same walk as hdFog's fog). The shader
+    // multiplies the client's ambient (the sky colour) by them, so with hdForeverLight 1 it gets Forever's own horizon
+    // and ground colours. A light Forever has no setting for counts as horizon = ground = sky (no hemisphere).
     void CurrentHemisphere(float* horizon, float* ground) {
         float amb[3][3] = { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
         const DayNight::DNInfo& info = DayNight::g_dnInfo;
         const TSGrowableArray<const LightRec*>& lights = DayNight::g_areaLights;
         if (lights.m_count) {
-            int32_t time = static_cast<int32_t>(info.m_dayProgression * 2880.0f);
+            float time = HD::DayNightBandTime(info.m_dayProgression * 2880.0f);
             float storm = info.m_stormBlend;
             float none[3][3] = { { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f }, { 1.0f, 1.0f, 1.0f } };
             if (!LightAmbients(lights.m_data[0], time, storm, amb)) memcpy(amb, none, sizeof(amb));
 
-            struct Near {
-                const LightRec* light;
-                float distSq;
-                float weight;
-            };
+            struct Near { const LightRec* light; float distSq; float weight; };
             Near nearLights[32];
             int32_t count = 0;
             for (uint32_t i = 1; i < lights.m_count && count < 32; i++) {
@@ -696,7 +697,7 @@ void main(
                     float span = light->m_gameFalloffEnd - light->m_gameFalloffStart;
                     weight = span > 0.0f ? Clamp(1.0f - (distance - light->m_gameFalloffStart) / span, 0.0f, 1.0f) : 0.0f;
                 }
-                if (weight <= 0.0f || !HD::ForeverHasLight(light)) continue;
+                if (weight <= 0.0f) continue;
                 nearLights[count].light = light;
                 nearLights[count].distSq = distSq;
                 nearLights[count].weight = weight;
@@ -705,10 +706,7 @@ void main(
             for (int32_t i = 1; i < count; i++) {
                 Near n = nearLights[i];
                 int32_t j = i - 1;
-                while (j >= 0 && nearLights[j].distSq < n.distSq) {
-                    nearLights[j + 1] = nearLights[j];
-                    j--;
-                }
+                while (j >= 0 && nearLights[j].distSq < n.distSq) { nearLights[j + 1] = nearLights[j]; j--; }
                 nearLights[j + 1] = n;
             }
             for (int32_t i = 0; i < count; i++) {
@@ -722,22 +720,28 @@ void main(
         }
         for (int32_t c = 0; c < 3; c++) {
             // a channel Forever leaves at 0 in the sky colour has no ratio: keep the sky's (1)
-            horizon[c] = amb[0][c] > 0.001f ? Clamp(amb[1][c] / amb[0][c], 0.0f, 4.0f) : 1.0f;
-            ground[c] = amb[0][c] > 0.001f ? Clamp(amb[2][c] / amb[0][c], 0.0f, 4.0f) : 1.0f;
+            if(HD::DayNightSmoothingEnabled()){
+                horizon[c]=HD::DayNightMath::AmbientRatio(amb[0][c],amb[1][c]);ground[c]=HD::DayNightMath::AmbientRatio(amb[0][c],amb[2][c]);
+            }else{
+                horizon[c] = amb[0][c] > 0.001f ? Clamp(amb[1][c] / amb[0][c], 0.0f, 4.0f) : 1.0f;
+                ground[c] = amb[0][c] > 0.001f ? Clamp(amb[2][c] / amb[0][c], 0.0f, 4.0f) : 1.0f;
+            }
         }
     }
 
-    // The light walk is per frame, not per chunk: redo it at most every 50 ms.
+    // HD: the light walk is per frame, not per chunk or per building batch: redo it once per visual frame in smooth mode (50 ms in diagnostic mode)
+    // (shared by the terrain and the buildings, HdMapObj.cpp)
     ULONGLONG s_hemiTime = 0;
+    uint64_t s_hemiFrame=~uint64_t(0);
     float s_horizonRatio[3] = { 1.0f, 1.0f, 1.0f };
     float s_groundRatio[3] = { 1.0f, 1.0f, 1.0f };
 
     void RefreshHemisphere() {
-        ULONGLONG now = GetTickCount64();
-        if (s_hemiTime && now - s_hemiTime < 50) return;
-        s_hemiTime = now;
+        if(HD::DayNightSmoothingEnabled()){
+            const uint64_t frame=HD::DayNightFrameSerial();if(s_hemiFrame==frame)return;s_hemiFrame=frame;
+        }else{ULONGLONG now=GetTickCount64();if(s_hemiTime&&now-s_hemiTime<50)return;s_hemiTime=now;}
         int32_t hemi = s_hemi ? s_hemi->m_intValue : 1;
-        if (hemi == 2) return;  // test: keep the last ratios
+        if (hemi == 2) return; // HD test: keep the last ratios
         CurrentHemisphere(s_horizonRatio, s_groundRatio);
         if (hemi == 0) {
             for (int32_t c = 0; c < 3; c++) s_horizonRatio[c] = s_groundRatio[c] = 1.0f;
@@ -779,9 +783,7 @@ void main(
         macros[n].Definition = nullptr;
     }
 
-    // Compile threads: every permutation, all or nothing, spread over the cores (352 take about a minute on one; the
-    // compiler is thread-safe). The translated modules are made from this same system d3dcompiler_47's output
-    // (Tools/HdMaterials), so the md5s match on this machine.
+    // Compile thread: every permutation, all or nothing.
     void CompileAll() {
         ULONGLONG start = GetTickCount64();
         HMODULE module = LoadLibraryA("d3dcompiler_47.dll");
@@ -792,75 +794,77 @@ void main(
             return;
         }
         static const char* kFamilyName[4] = { "Terrain (vertex)", "Terrain1", "Terrain3", "Terrain3_pcf" };
-        const int32_t jobs = kFamilyCount[0] + kFamilyCount[1] + kFamilyCount[2] + kFamilyCount[3];
-        std::atomic<int32_t> next(0);
-        std::atomic<bool> failed(false);
-        std::mutex errorLock;
-        auto worker = [&]() {
-            for (int32_t job = next++; job < jobs && !failed.load(); job = next++) {
-                int32_t family = 0;
-                int32_t p = job;
-                while (p >= kFamilyCount[family]) p -= kFamilyCount[family++];
+        int32_t total = 0;
+        for (int32_t family = 0; family < 4; family++) {
+            for (int32_t p = 0; p < kFamilyCount[family]; p++) {
                 D3D_SHADER_MACRO macros[7];
                 char values[6][4];
                 Decode(family, p, macros, values);
                 const char* source = family == 0 ? kVertexShader : kPixelShader;
                 ID3DBlob* code = nullptr;
                 ID3DBlob* errors = nullptr;
-                HRESULT hr = compile(source, strlen(source), family == 0 ? "HdTerrainVS" : "HdTerrainPS", macros, nullptr, "main",
-                                     family == 0 ? "vs_3_0" : "ps_3_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                HRESULT hr = compile(source, strlen(source), family == 0 ? "HdTerrainVS" : "HdTerrainPS", macros, nullptr, "main", family == 0 ? "vs_3_0" : "ps_3_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
                 if (FAILED(hr) || !code) {
-                    std::lock_guard<std::mutex> lock(errorLock);
-                    if (!failed.exchange(true)) {
-                        snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", kFamilyName[family], p,
-                                 errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
-                    }
-                } else {
-                    const uint8_t* bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
-                    s_code[family][p].assign(bytes, bytes + code->GetBufferSize());
+                    snprintf(s_threadInfo, sizeof(s_threadInfo), "ERROR: %s %d: %s", kFamilyName[family], p, errors ? static_cast<const char*>(errors->GetBufferPointer()) : "unknown");
+                    if (errors) errors->Release();
+                    if (code) code->Release();
+                    s_state.store(StateFailed);
+                    return;
                 }
                 if (errors) errors->Release();
-                if (code) code->Release();
+                const uint8_t* bytes = static_cast<const uint8_t*>(code->GetBufferPointer());
+                s_code[family][p].assign(bytes, bytes + code->GetBufferSize());
+                HD::ShaderDump("HdTerrain", family != 0, family, p, bytes, code->GetBufferSize()); // HD: hdShaderDump
+                code->Release();
+                total++;
             }
-        };
-        const unsigned cores = std::thread::hardware_concurrency();
-        std::vector<std::thread> threads(cores > 2 ? cores - 1 : 1);
-        for (std::thread& t : threads) t = std::thread(worker);
-        for (std::thread& t : threads) t.join();
-        if (failed.load()) {
-            s_state.store(StateFailed);
-            return;
         }
-        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms on %u threads", jobs,
-                 static_cast<uint32_t>(GetTickCount64() - start), static_cast<uint32_t>(threads.size()));
+        snprintf(s_threadInfo, sizeof(s_threadInfo), "%d shaders compiled in %u ms", total, static_cast<uint32_t>(GetTickCount64() - start));
         s_state.store(StateReady);
     }
 
     void ShowState(int32_t state) {
+        s_shownState = state;
         if (!s_info) return;
         char text[300];
         if (state == StateCompiling) snprintf(text, sizeof(text), "compiling (Blizzard shaders until done)");
         else if (state == StateIdle) snprintf(text, sizeof(text), "not started");
-        else if (state == StateReady && s_unknown)
-            snprintf(text, sizeof(text), "%s, %d in use, %d not translated yet (run Tools/HdMaterials/install_hd_shaders.py, restart)",
-                     s_threadInfo, s_inUse, s_unknown);
         else if (state == StateReady) snprintf(text, sizeof(text), "%s, %d in use", s_threadInfo, s_inUse);
         else snprintf(text, sizeof(text), "%s", s_threadInfo);
-        if (!strcmp(text, s_shownInfo)) return;
-        snprintf(s_shownInfo, sizeof(s_shownInfo), "%s", text);
         s_info->Set(text, true, false, false, false);
+    }
+
+    void ReleaseRetired(bool all) {
+        if (s_retired.empty()) return;
+        ULONGLONG now = GetTickCount64();
+        size_t kept = 0;
+        for (size_t i = 0; i < s_retired.size(); i++) {
+            if (all || now - s_retired[i].time > 2000) s_retired[i].object->Release();
+            else s_retired[kept++] = s_retired[i];
+        }
+        s_retired.resize(kept);
+    }
+
+    // New code for this shader; its D3D object is made again from it the next time it is bound.
+    void SetCode(CGxShader* shader, const uint8_t* data, uint32_t size) {
+        if (shader->m_apiSpecific && HD::ShaderObjectOwnedByDevice()) {
+            shader->m_apiSpecific = nullptr; // HD: Vulkan: the translator's record, the device's own
+        }
+        if (shader->m_apiSpecific) {
+            // the device may still have it bound for this frame: release it a little later
+            Retired retired = { static_cast<IUnknown*>(shader->m_apiSpecific), GetTickCount64() };
+            s_retired.push_back(retired);
+            shader->m_apiSpecific = nullptr;
+        }
+        shader->m_loaded = 0;
+        shader->m_valid = 0;
+        shader->m_code.SetCount(size);
+        memcpy(shader->m_code.m_data, data, size);
     }
 }
 
-void HD::RegisterTerrainCVars() {
-    if (s_light) return;
-    s_light = OptionCVars::Register("hdTerrainLight", "HD: 1 = WoW Forever terrain lighting, 2 = our shaders with 3.3.5 lighting, 3 = test view (sun after shadow only), 0 = Blizzard shaders", "1");
-    s_ambient = OptionCVars::Register("hdLightAmbient", "HD: ambient strength on the ground in Forever lighting, 1 = Forever's (test only)", "1");
-    s_hemi = OptionCVars::Register("hdTerrainHemi", "HD test: 1 = Forever hemisphere ambient, 0 = none (horizon = ground = sky), 2 = ratios frozen", "1");
-    s_info = CVar::Register("hdTerrainInfo", "HD: hdTerrainLight status (read only)", 0, "not started", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
-}
-
 void HD::TerrainShadersStart() {
+    RegisterCVars();
     int32_t expected = StateIdle;
     if (!s_state.compare_exchange_strong(expected, StateCompiling)) return;
     std::thread(CompileAll).detach();
@@ -868,28 +872,20 @@ void HD::TerrainShadersStart() {
 
 void HD::TerrainShader(CGxShader* shader, int32_t kind, int32_t permutation) {
     if (!shader) return;
+    RegisterCVars();
     int32_t state = s_state.load();
-    ShowState(state);
+    if (state != s_shownState) ShowState(state);
 
-    bool want = state == StateReady && Visuals::Current() == Visuals::AzerothRemastered && OptionCVars::Bool(s_light, true);
-    static bool s_offered = false;
-    if (want && !s_offered) {
-        // Once: every permutation the device lacks goes to hd-pending, so one install covers the whole terrain.
-        s_offered = true;
-        char name[48];
-        for (int32_t family = 0; family < 4; family++) {
-            for (int32_t p = 0; p < kFamilyCount[family]; p++) {
-                snprintf(name, sizeof(name), "HdTerrain-%d-%d", family, p);
-                HD::ShaderUsable(s_code[family][p].data(), s_code[family][p].size(), name);
-            }
-        }
-    }
+    bool want = state == StateReady && s_light && s_light->m_intValue != 0;
     bool ours = shader->unused_0028 == kOursMark;
-    if (want == ours || (want && shader->unused_0028 == kUnknownMark)) return;
+    if (want == ours) return;
+
+    ReleaseRetired(false);
+    if (!HD::ShaderSwapDevice()) return; // HD: D3D9, or Vulkan through the translated modules
 
     if (!want) {
-        auto it = s_original.find(shader);
-        if (it != s_original.end() && !it->second.empty()) HD::ShaderSetCode(shader, it->second.data(), static_cast<uint32_t>(it->second.size()));
+        std::map<CGxShader*, std::vector<uint8_t> >::iterator it = s_original.find(shader);
+        if (it != s_original.end() && !it->second.empty()) SetCode(shader, &it->second[0], static_cast<uint32_t>(it->second.size()));
         shader->unused_0028 = 0;
         s_inUse--;
         ShowState(state);
@@ -900,43 +896,46 @@ void HD::TerrainShader(CGxShader* shader, int32_t kind, int32_t permutation) {
     if (family == 2 && shader->m_key.m_str && strstr(shader->m_key.m_str, "_pcf")) family = 3;
     if (permutation < 0 || permutation >= kFamilyCount[family]) return;
 
-    // Only over the shader model 3 code.
+    // Only over the shader model 3 code (a ps_2_x or OpenGL device keeps Blizzard's shaders)
     uint32_t version = family == 0 ? 0xFFFE0300u : 0xFFFF0300u;
     if (shader->m_code.Count() < 4 || *reinterpret_cast<const uint32_t*>(shader->m_code.m_data) != version) return;
     const std::vector<uint8_t>& code = s_code[family][permutation];
     if (code.size() < 4) return;
-    char name[48];
-    snprintf(name, sizeof(name), "HdTerrain-%d-%d", family, permutation);
-    if (!HD::ShaderUsable(code.data(), code.size(), name)) {
-        // Vulkan without its translated module: Blizzard's shader, until the install tool translates the pending code.
-        shader->unused_0028 = kUnknownMark;
-        s_unknown++;
-        ShowState(state);
-        return;
-    }
+    if (!HD::ShaderKnown(&code[0], code.size())) return; // HD: Vulkan without its translated module: Blizzard's
 
     s_original[shader].assign(shader->m_code.m_data, shader->m_code.m_data + shader->m_code.Count());
-    HD::ShaderSetCode(shader, code.data(), static_cast<uint32_t>(code.size()));
+    SetCode(shader, &code[0], static_cast<uint32_t>(code.size()));
     shader->unused_0028 = kOursMark;
     s_inUse++;
     ShowState(state);
 }
 
-void HD::TerrainVertexConstants(const CAaSphere* sphere, CM2Scene* scene, const C3Vector* camera) {
-    if (!g_theGxDevicePtr || Visuals::Current() != Visuals::AzerothRemastered) return;
-    RefreshHemisphere();
+void HD::TerrainVertexConstants(const CAaSphere* sphere, CM2Scene* scene, const C3Vector* camera, const C3Vector* ground, int32_t groundCount) {
+#ifdef WOWDECOMP_VULKAN
+    HD::Lamp::Native::SnapshotPixelDraw(0);
+#endif
+    RegisterCVars();
+    if (!g_theGxDevicePtr) return;
+    RefreshHemisphere(); // HD: shared with the buildings (HD::TerrainHemisphere)
 
-    float constants[20] = {};
-    int32_t mode = OptionCVars::Int(s_light, 0, 3, 1);
-    constants[2] = mode == 1 || mode == 3 ? 1.0f : 0.0f;  // Forever lighting
+    float constants[20];
+    constants[0] = 0.0f;
+    constants[1] = 0.0f;
+    int32_t mode = s_light ? s_light->m_intValue : 1;
+    constants[2] = mode == 1 || mode == 3 ? 1.0f : 0.0f; // Forever lighting
     constants[3] = mode == 3 ? 1.0f : 0.0f;              // test view
-    constants[4] = Clamp(s_ambient ? s_ambient->m_floatValue : 1.0f, 0.0f, 2.0f);
+    constants[4] = HD::LightAmbientStrength();
+    constants[5] = 0.0f;
+    constants[6] = 0.0f;
+    constants[7] = 0.0f;
     for (int32_t c = 0; c < 3; c++) {
         constants[8 + c] = s_horizonRatio[c];
         constants[12 + c] = s_groundRatio[c];
     }
-    // c53: the origin of the per-pixel light positions, and whether the pixel shader does the point lights (the vertex
-    // shader then leaves its 3 per-vertex ones out). Per-pixel lights only with Forever lighting.
+    constants[11] = 0.0f;
+    constants[15] = 0.0f;
+    // HD: hdLights, per-pixel point lights only with Forever lighting (the pixel shader then does them, so the vertex
+    // shader leaves its 3 per-vertex ones out of the ambient: c53.w = 1); c53.xyz = the origin of the light positions
     int32_t lights = mode == 1 ? HD::LightsMode() : 0;
     bool perPixel = (lights == 1 || lights == 3) && sphere && scene && camera;
     constants[16] = camera ? camera->x : 0.0f;
@@ -944,18 +943,19 @@ void HD::TerrainVertexConstants(const CAaSphere* sphere, CM2Scene* scene, const 
     constants[18] = camera ? camera->z : 0.0f;
     constants[19] = perPixel ? 1.0f : 0.0f;
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, constants, 5);
-    if (mode == 0) return;  // Blizzard's shaders read no pixel constant of ours
+    if (mode == 0) return; // HD: Blizzard's shaders read no pixel constant of ours
 
-    // pixel c16 = (Forever lighting, test view, point light count, lights test view), c17.. = the lights
+    // HD: pixel c16 = (Forever lighting, test view, point light count, lights test view), c17.. = the lights
     float pixel[4 + 16 * HD::kLightsMax];
-    int32_t count = perPixel ? HD::LightsForSphere(scene, *camera, *sphere, pixel + 4) : 0;
+    int32_t count = perPixel ? HD::LightsForGround(scene, *camera, *sphere, ground, groundCount, pixel + 4) : 0;
     pixel[0] = constants[2];
     pixel[1] = constants[3];
     pixel[2] = static_cast<float>(count);
     pixel[3] = perPixel && lights == 3 ? 1.0f : 0.0f;
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, pixel, 1 + 4 * count);
+    HD::PixelConstantsSet(16, pixel, 1 + 4 * count); // HD: also the vertex rows the Vulkan modules read
 }
 
+// HD: the horizon / sky and ground / sky ratios the terrain uses now, for the buildings (HdMapObj.cpp)
 void HD::TerrainHemisphere(float* horizon, float* ground) {
     RefreshHemisphere();
     for (int32_t c = 0; c < 3; c++) {
@@ -964,6 +964,8 @@ void HD::TerrainHemisphere(float* horizon, float* ground) {
     }
 }
 
+// HD: hdLightAmbient (ambient strength in Forever lighting), for the terrain and the buildings
 float HD::LightAmbientStrength() {
+    RegisterCVars();
     return s_ambient ? Clamp(s_ambient->m_floatValue, 0.0f, 2.0f) : 1.0f;
 }

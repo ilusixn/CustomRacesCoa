@@ -1,3 +1,8 @@
+#include "WoW/Source/WorldClient/HD/HdCataHorizonIndex.h"
+#include "WoW/Source/WorldClient/HD/HdCataOptimNative.h"
+#include "WoW/Source/WorldClient/HD/HdCataWmoStreaming.h"
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h"
+#include "WoW/Source/WorldClient/HD/HdCataViewDistance.h" // HD: Cata view policy
 #include "WorldScene.h"
 #include <new>
 #include "Engine/Source/Base/Handle.h"
@@ -75,6 +80,10 @@ CMapObjDef* CWorldScene::s_curMapObjDef;
 // VERIFY: bcfb85c1 auto
 // OFFSET: 0x00798310
 void CWorldScene::Destroy() {
+    HD::CataHorizonIndex::Shutdown();
+    HD::CataWmoStreaming::Shutdown();
+    HD::CataRenderPerf::Shutdown();
+    HD::CataOptim::Native335::ShutdownSettings();
     if (CWorldScene::s_defaultTexture) {
         HandleClose(reinterpret_cast<HOBJECT>(CWorldScene::s_defaultTexture));
         CWorldScene::s_defaultTexture = nullptr;
@@ -136,6 +145,7 @@ void CWorldScene::Initialize() {
 // VERIFY: 45953486 auto
 // OFFSET: 0x0078F570
 void CWorldScene::ScaleFadeDist(float scale) {
+    scale = HD::CataViewDistance::EnvironmentScale(scale); // HD: Cata percent converted to factor
     CWorldView::s_fadeSize[0] = CWorldScene::s_fadeSizeDefault[0];
     CWorldScene::s_fadeDist[0] = CWorldScene::s_fadeDistDefault[0];
     CWorldScene::s_fadeDistMin[0] = CWorldScene::s_fadeDist[0] - CWorldScene::s_fadeRangeDefault[0];
@@ -161,7 +171,7 @@ void CWorldScene::ScaleFadeDist(float scale) {
     CWorldScene::s_fadeDistMinSqr[3] = CWorldScene::s_fadeDistMin[3] * CWorldScene::s_fadeDistMin[3];
 
     CWorldView::s_fadeSize[4] = CWorldScene::s_fadeSizeDefault[4];
-    CWorldScene::s_fadeDist[4] = CWorldScene::s_fadeDistDefault[4];
+    CWorldScene::s_fadeDist[4] = HD::CataViewDistance::LargeObjectFadeEnd(CWorldScene::s_fadeDistDefault[4]); // HD: Cata 2050
     CWorldScene::s_fadeDistMin[4] = CWorldScene::s_fadeDist[4] - CWorldScene::s_fadeRangeDefault[4];
     CWorldView::s_fadeDistSqr[4] = CWorldScene::s_fadeDist[4] * CWorldScene::s_fadeDist[4];
     CWorldScene::s_fadeDistMinSqr[4] = CWorldScene::s_fadeDistMin[4] * CWorldScene::s_fadeDistMin[4];

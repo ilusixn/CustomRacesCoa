@@ -1,3 +1,4 @@
+#include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h"
 #include <cfloat>
 #include "CoA/Source/Modules/Graphics.h"
 #include "CWorldSceneRender.h"
@@ -29,6 +30,7 @@
 #include "Engine/Source/Gx/CGxMatrixStack.h"
 #include "Engine/Source/ShaderEffect/ShadowCache.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
+#include "WoW/Source/WorldClient/HD/HdCataMirror.h" // HD: Cata water
 
 // VERIFY: 78b69e1a manual
 // OFFSET: 0x007D5610
@@ -70,6 +72,7 @@ void CWorldScene::RenderCollisionDebug() {
 // VERIFY: cd492c82 manual
 // OFFSET: 0x0079A870
 void CWorldScene::Render(const C3Vector& cameraPos, float time) {
+    HD::CataRenderPerf::FrameScope hdPerfFrame;
     if (!CWorldScene::s_viewerMapObjDef) {
         CWorldScene::ComputeExteriorSortDistances();
     }
@@ -83,6 +86,7 @@ void CWorldScene::Render(const C3Vector& cameraPos, float time) {
     CWorldScene::nDoodadsRendered = 0;
     CWorldScene::s_unused_CD8624 = 0;
     CWorldScene::frustumStack[CWorldScene::frustumIndex].CalcPlanesFromCorners(CWorldScene::s_frustumCorners);
+    HD::CataMirrorWidenCulling(); // HD: Cata water (Vulkan): cull for the mirror's view too (HdCataMirror.h)
     CWorldScene::s_occlusionFarDepth = World::s_farClip - 33.333332f;
     CWorldScene::s_hasPendingExteriorGroups = CWorldScene::sortTable.m_pendingExteriorGroupList.Head() != nullptr;
 
@@ -190,12 +194,12 @@ void CWorldScene::Render(const C3Vector& cameraPos, float time) {
     if (scene) {
         scene->m_flags |= 0x1;
         scene->AdvanceTime(static_cast<uint32_t>(CMath::fint_(time * 1000.0f)));
-        scene->Animate(cameraPos);
+        { HD::CataRenderPerf::Scope hdAnimateScope(HD::CataRenderPerf::Stage::M2Animate); scene->Animate(cameraPos); }
         scene->m_flags &= ~0x1;
     }
 
     CGUnit_C::UpdateMissileTrajectoryTargeting();
-    CShadowQuery::Update();
+    { HD::CataRenderPerf::Scope hdShadowScope(HD::CataRenderPerf::Stage::Shadows); CShadowQuery::Update(); }
     CShaderEffect::UpdateProjMatrix();
     CWorldScene::ApplyFogState();
     CWorldScene::RenderChunks();

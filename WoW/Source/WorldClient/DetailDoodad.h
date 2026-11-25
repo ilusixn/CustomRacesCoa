@@ -19,6 +19,11 @@ class CDetailDoodadData;
 class CDetailDoodadInst;
 class CTexture;
 
+namespace HD {
+    // HD: hdGrassPack, a freed pair gives its space back to the pools (DetailDoodad.cpp).
+    void DetailDoodadBuffersFreed(CGxBuf* vertexBuf, CGxBuf* indexBuf);
+}
+
 class CDetailDoodad {
     public:
     struct SShaderConstants;
@@ -148,6 +153,7 @@ inline void CDetailDoodadInstBatch::FreeBuffers() {
     if (this->m_vertexBuf->m_pool->m_usage != GxPoolUsage_Stream) {
         *CDetailDoodad::s_freeGxBufs.New() = this->m_vertexBuf;
         *CDetailDoodad::s_freeGxBufs.New() = this->m_indexBuf;
+        HD::DetailDoodadBuffersFreed(this->m_vertexBuf, this->m_indexBuf);
     }
 
     this->m_indexBuf = nullptr;

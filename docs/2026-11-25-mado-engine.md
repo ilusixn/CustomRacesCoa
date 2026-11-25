@@ -1,0 +1,29 @@
+# Mado's Azeroth Remastered engine as CoA64's Vulkan backend (2026-11-25)
+
+Branch `mado-engine`. Madominator gave Chris permission to use his Azeroth Remastered (source and exe) for CoA64.
+
+## Sources
+
+- Mado: `https://github.com/Shotboom12/Mados-Azeroth-Remastered` main (source drop 2026-11-03; the 2026-11-24 BRUME1
+  release is binary only). Copied: `Engine/Source/Gx/CGxDeviceVulkan` (wxl port + `hd/`: FSR 3.1 with frame generation,
+  DLSS, Cata water and mirror, Vulkan shadows, lamps, native Lumenveil `hd/lumen`, optim), `WoW/Source/WorldClient/HD`,
+  `ThirdParty/FidelityFX` (AMD, signed runtime DLLs), `Engine/Source/Gx/GxSeam.*`, `Engine/Source/Model2/HdExtraLamps.*`,
+  `Engine/Source/Event/EvtPerf.h`.
+- Merge base for the engine and game files Mado touched: Saty's wowdecomp `2962796` (2026-10-15), found in
+  `STRHercules/wowdecomp` main. Three-way merge: ours (CoA64) / base / Mado.
+- Replaced: Esteria's Vulkan backend (`Vulkan/` tier, GxEffects) and its HD layer, ported 2026-11-15 to 11-21.
+
+## Steps
+
+1. Copy Mado's backend, HD layer and third-party files. Done.
+2. Merge the 48 files Mado marked (`// HD`, `GxSeam`, `WOWDECOMP_*`): 19 merged cleanly, 29 with conflicts.
+3. CMake: `WOWDECOMP_VULKAN`, `WOWDECOMP_LUMEN`, `WOWDECOMP_FSR` on; `WOWDECOMP_DLSS` off (NVIDIA SDK not in the repo).
+4. Port CoA64's own parts onto Mado's engine: Retail model support (vertex rows 512/1024, VulkanShadersRetail,
+   retail shader set), the unit outline's edge shader, Living Azeroth's snow cover (old `HdSurfaceCover` over
+   GxEffects), the Visuals switch, the shader translator and its manifest folder (Mado: `Vulkan/shaders/translated`).
+5. AFK and Living Voices: shader folder, data files, FSR runtime DLLs.
+
+## Open points
+
+- Mado's backend reads `Vulkan/shaders/translated/manifest.txt`; ours was `VulkanShaders/manifest.txt`.
+- DLSS needs NVIDIA's SDK (v310.9.16) in `ThirdParty/DLSS`; NVIDIA's license forbids committing it.
