@@ -456,7 +456,25 @@ void TurnOff() {
 }
 }
 
+// CoA64: why frames leave the FSR/DLSS path, counted and logged every 30 s (Logs\Vulkan.log, "fsr: frames").
+struct WhyCounts { uint64_t worlds = 0, off = 0, active = 0, closed = 0, noBack = 0, begun = 0, notActive = 0, noEnd = 0,
+                   early = 0, masks = 0, noScene = 0, reached = 0; LARGE_INTEGER at{}; } s_why;
+void LogWhy() {
+    LARGE_INTEGER t{}, f{};
+    QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+    if (!s_why.at.QuadPart) s_why.at = t;
+    if (double(t.QuadPart - s_why.at.QuadPart) / double(f.QuadPart) < 30.0) return;
+    wxl::ScriptMgr::Log(WXL_LOG_INFO, "fsr: frames: world %llu, off %llu, target already active %llu, frame not open %llu, "
+        "no back buffer %llu, begun %llu | after: not active %llu, no end %llu, early stretch %llu, masks %llu, no scene %llu, reached %llu",
+        (unsigned long long)s_why.worlds, (unsigned long long)s_why.off, (unsigned long long)s_why.active, (unsigned long long)s_why.closed,
+        (unsigned long long)s_why.noBack, (unsigned long long)s_why.begun, (unsigned long long)s_why.notActive, (unsigned long long)s_why.noEnd,
+        (unsigned long long)s_why.early, (unsigned long long)s_why.masks, (unsigned long long)s_why.noScene, (unsigned long long)s_why.reached);
+    s_why = WhyCounts{};
+    s_why.at = t;
+}
+
 void BeforeWorld() {
+    ++s_why.worlds;
     const auto v1Options=Settings::Read();
     const uint32_t v1Flags=(v1Options.upscale?Validation::RequestUpscale:0u)|(v1Options.generate?Validation::RequestGeneration:0u)|(Settings::ObjectMotion()?Validation::Object:0u)|(Settings::RigidMotion()?Validation::Rigid:0u)|(Settings::SkeletalMotion()?Validation::Skin:0u)|(Settings::WindMotion()?Validation::Wind:0u)|(Settings::ReactiveMasks()?Validation::Reactive:0u);
     Validation::BeginWorld(present::Serial(),Settings::ValidationCapture(),v1Flags,Settings::TestMode(),v1Options.quality,Settings::DebugView());
@@ -471,7 +489,7 @@ void BeforeWorld() {
     const Runtime::Upscale want = Runtime::Mode();
     const bool gen = Runtime::Generate();
     Core* sdk = Runtime::Sdk();
-    if ((want == Runtime::Upscale::Off && !gen) || !sdk) { TurnOff(); return; }
+    if ((want == Runtime::Upscale::Off && !gen) || !sdk) { ++s_why.off; TurnOff(); return; }
     const bool fsr = want != Runtime::Upscale::Off && want != Runtime::Upscale::Stretch;
     // A failure is reported on the request it belongs to: the upscaling's, or the generation's alone.
     auto fail = [&](const char* upscaleWhy, const char* generationWhy) {
@@ -483,6 +501,7 @@ void BeforeWorld() {
     VkFormat format{};
     VkExtent2D native{};
     if (present::WorldTargetActive() || !present::FrameOpen() || !present::BackBufferInfo(format, native)) {
+        if (present::WorldTargetActive()) ++s_why.active; else if (!present::FrameOpen()) ++s_why.closed; else ++s_why.noBack;
         jitter::SetFsrSample(false, 0, 0);   // no world target this frame: no FSR sample either
         return;
     }
@@ -528,6 +547,7 @@ void BeforeWorld() {
         return;
     }
     if ((!fsr || dlss) && sdk->HasUpscale()) DropContext();   // upscaling turned off with the generation still on, or DLSS in FSR's place
+    ++s_why.begun;
     if (!present::WorldTargetBegin(r,g.objectRequested)) {
         fail("TEST impossible: cible monde non creee (voir le journal)", "TEST FG impossible: cible monde non creee (voir le journal)");
         return;
@@ -648,9 +668,10 @@ void MaskBoundary(uint32_t boundary){
 
 void AfterWorld() {
     struct RigidEnd {~RigidEnd(){WindMotion::Global().EndFrame();Skin::Global().EndFrame();Rigid::EndFrame();}} rigidEnd;
-    if (!present::WorldTargetActive()) return;
+    LogWhy();
+    if (!present::WorldTargetActive()) { ++s_why.notActive; return; }
     present::WorldImages im;
-    if (!present::WorldTargetEnd(im)) return;
+    if (!present::WorldTargetEnd(im)) { ++s_why.noEnd; return; }
     const Runtime::Upscale mode = g.mode;
     const bool gen = g.gen;
     const bool dlss = g.dlss;
@@ -666,6 +687,7 @@ void AfterWorld() {
         else ++g.stretched;
     };
     if (!sdk || !g.pipe || (!fsr && !gen) || (fsr && !dlss && !sdk->HasUpscale())) {
+        ++s_why.early;
         stretch(mode != Runtime::Upscale::Stretch);
         return;
     }
@@ -676,7 +698,7 @@ void AfterWorld() {
     if(masksReady)Validation::Mark(present::Serial(),Validation::MasksReady);
     if(masksRequested&&!masksReady){
         if(masksErrors++<8)wxl::ScriptMgr::Log(WXL_LOG_WARN,"fsr: R1 masks incomplete (%s), plain stretch and no FG for this frame",masksEffect.Error());
-        stretch(true);return;
+        ++s_why.masks;stretch(true);return;
     }
 
     // The camera of this frame, as the world was drawn with it (AfterOpaqueWorld).
@@ -685,11 +707,13 @@ void AfterWorld() {
     float applied[2]{};
     if (!im.depth.image || !wxlvk::stages::chain::WorldSceneOf(present::Serial(), scene, vp, applied)) {
         static bool said = false;
+        ++s_why.noScene;
         if (!said) wxl::ScriptMgr::Log(WXL_LOG_WARN, "fsr: a frame without its world depth or camera: plain stretch (logged once)");
         said = true;
         stretch(true);
         return;
     }
+    ++s_why.reached;
     const float* P = scene.projection;
     const double m22 = P[10], m32 = P[14];
     const double nearPlane = std::fabs(m22) > 1e-12 ? -m32 / m22 : 0.0;
