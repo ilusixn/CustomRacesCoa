@@ -126,7 +126,7 @@ bool HD::ExtraLamps::Patch(M2Data*& data, uint32_t& size, const char* fileName) 
     for (uint32_t t = 0; t < tracks; t++) {
         uint32_t timesOuter = outerOffset + t * 2 * outerBytes, keysOuter = timesOuter + outerBytes;
         M2TrackBase* track = list[t];
-        track->m_trackType = 0;
+        track->m_trackType = static_cast<M2TRACKTYPE>(0);
         track->m_loopIndex = 0xFFFF;
         track->m_sequenceTimes.m_count = sequences;
         track->m_sequenceTimes.m_offset = timesOuter;

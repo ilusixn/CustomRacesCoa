@@ -242,11 +242,15 @@ endif()
 # Claude 2026-11-02: NVIDIA DLSS Super Resolution (SDK 310.9.16), in the FSR pass's place. Needs WOWDECOMP_FSR.
 # CoA64: the SDK is fetched from NVIDIA/DLSS into the build tree when ThirdParty/DLSS is absent; offline builds go without.
 option(WOWDECOMP_DLSS "Compile NVIDIA DLSS Super Resolution next to FSR (requires WOWDECOMP_FSR)" ON)
+# The whole include folder: the helpers include their D3D and CUDA siblings.
 set(WOWDECOMP_DLSS_FILES include/nvsdk_ngx.h include/nvsdk_ngx_defs.h include/nvsdk_ngx_defs_dlssd.h
-    include/nvsdk_ngx_defs_dlssg.h include/nvsdk_ngx_defs_vk.h include/nvsdk_ngx_helpers.h include/nvsdk_ngx_helpers_dlssd.h
-    include/nvsdk_ngx_helpers_dlssd_vk.h include/nvsdk_ngx_helpers_dlssg.h include/nvsdk_ngx_helpers_dlssg_vk.h
-    include/nvsdk_ngx_helpers_vk.h include/nvsdk_ngx_params.h include/nvsdk_ngx_params_dlssd.h include/nvsdk_ngx_params_dlssg.h
-    include/nvsdk_ngx_vk.h lib/Windows_x86_64/x64/nvsdk_ngx_d.lib lib/Windows_x86_64/rel/nvngx_dlss.dll
+    include/nvsdk_ngx_defs_dlssg.h include/nvsdk_ngx_defs_vk.h include/nvsdk_ngx_helpers.h
+    include/nvsdk_ngx_helpers_cuda.h include/nvsdk_ngx_helpers_d3d.h include/nvsdk_ngx_helpers_dlssd.h
+    include/nvsdk_ngx_helpers_dlssd_cuda.h include/nvsdk_ngx_helpers_dlssd_d3d.h include/nvsdk_ngx_helpers_dlssd_vk.h
+    include/nvsdk_ngx_helpers_dlssg.h include/nvsdk_ngx_helpers_dlssg_d3d.h include/nvsdk_ngx_helpers_dlssg_vk.h
+    include/nvsdk_ngx_helpers_vk.h include/nvsdk_ngx_loader.h include/nvsdk_ngx_params.h
+    include/nvsdk_ngx_params_dlssd.h include/nvsdk_ngx_params_dlssg.h include/nvsdk_ngx_standalone_common.h
+    include/nvsdk_ngx_standalone_cuda.h include/nvsdk_ngx_vk.h lib/Windows_x86_64/x64/nvsdk_ngx_d.lib lib/Windows_x86_64/rel/nvngx_dlss.dll
     lib/Windows_x86_64/rel/nvngx_dlssg.dll LICENSE.txt)
 if(WOWDECOMP_DLSS AND NOT WOWDECOMP_FSR)
     message(FATAL_ERROR "WOWDECOMP_DLSS requires WOWDECOMP_FSR=ON")
