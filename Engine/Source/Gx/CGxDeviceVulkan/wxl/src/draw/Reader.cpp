@@ -91,7 +91,7 @@ namespace
     constexpr unsigned kTextureStages = Cmd::kTextureStages;
     static_assert(kTextureStages == 16, "the engine has sixteen texture stages");
 
-    static_assert(Cmd::kVertexRegsHigh == gx::kVsConstRegisters, "the 256-row class is the whole register file");
+    static_assert(Cmd::kVertexRegsRetail <= gx::kVsConstRegisters, "every slice class fits the register file");
     static_assert(sizeof(Cmd::vertexConst[0]) == 4 * sizeof(float), "one register is four floats");
     static_assert(Cmd::kPixelRegs <= gx::kVsConstRegisters, "the pixel file is the same size as the vertex one");
 
@@ -394,7 +394,8 @@ namespace
         c.vconst = ReadShader(r, table, gxdev::kRsVertexShader, g_shaderMemo[0], c.vs);
         // HD: a pixel record filed as vconst=256 (the HD materials' modules, tools/bls_tools/hd_blobs.py)
         // reads its constants c13.. from v[64..]: the draw takes the 256-row slice whatever its vertex shader.
-        if (ReadShader(r, table, gxdev::kRsPixelShader, g_shaderMemo[1], c.ps) == Cmd::kVertexRegsHigh)
+        if (ReadShader(r, table, gxdev::kRsPixelShader, g_shaderMemo[1], c.ps) == Cmd::kVertexRegsHigh
+            && c.vconst < Cmd::kVertexRegsHigh)
             c.vconst = Cmd::kVertexRegsHigh;
 
         // The bound stages, and only those: a translated pixel module may sample any slot up to
@@ -1052,7 +1053,7 @@ namespace wxlvk::draw
         // the bone palette or reads the shadow matrices, 64 for every other shader, the
         // hand-written pairs and the fixed function among them. The high rows are the live
         // registers; the pipelines copy them into the ring before the slot returns.
-        c.vertexConstHigh = c.vconst == Cmd::kVertexRegsHigh
+        c.vertexConstHigh = Cmd::HighClass(c.vconst)
                                 ? reinterpret_cast<const float (*)[4]>(vregs + Cmd::kVertexRegs * 16u)
                                 : nullptr;
 

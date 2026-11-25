@@ -228,14 +228,15 @@ namespace wxlvk::vk::pipelines::detail
     {
         const PipelineEntry* entry = dr.entry;
         const uint32_t frameSlot = dr.frameSlot;
-        dr.padded = entry->vconst == Cmd::kVertexRegsHigh ? s.padded256 : s.padded64;
+        dr.padded = entry->vconst == Cmd::kVertexRegsRetail ? s.paddedRetail
+                  : entry->vconst == Cmd::kVertexRegsHigh ? s.padded256 : s.padded64;
 
         dr.misc[0] = c.alphaRef >= 1u ? static_cast<float>(c.alphaRef) / 255.0f : 0.0f;
         dr.misc[1] = static_cast<float>(c.ffColorMode);
         dr.misc[2] = static_cast<float>(c.ffColorOp);
         dr.misc[3] = static_cast<float>(c.ffAlphaOp);
-        constexpr uint32_t kHighMax = Cmd::kVertexRegsHigh - Cmd::kVertexRegs;
-        dr.highRows = entry->vconst != Cmd::kVertexRegsHigh ? 0u : (c.highRows < kHighMax ? c.highRows : kHighMax);
+        const uint32_t kHighMax = Cmd::HighClass(entry->vconst) ? entry->vconst - Cmd::kVertexRegs : 0u;
+        dr.highRows = c.highRows < kHighMax ? c.highRows : kHighMax;
         dr.sections[0] = { c.pixelConst, Cmd::kPixelRegs };
         dr.sections[1] = { dr.misc, 1u };
         dr.sections[2] = { c.vertexRows, Cmd::kVertexRegs };
@@ -459,8 +460,7 @@ namespace wxlvk::vk::pipelines::detail
         ls.highRows = dr.highRows;
         ++s.stats.slicesWritten;
         s.stats.sliceBytes += static_cast<uint64_t>(at) * 16u;
-        constexpr uint32_t kHighMax = Cmd::kVertexRegsHigh - Cmd::kVertexRegs;
-        if (dr.entry->vconst == Cmd::kVertexRegsHigh) s.stats.highRowsSkipped += kHighMax - dr.highRows;
+        if (Cmd::HighClass(dr.entry->vconst)) s.stats.highRowsSkipped += dr.entry->vconst - Cmd::kVertexRegs - dr.highRows;
     }
 
     /**

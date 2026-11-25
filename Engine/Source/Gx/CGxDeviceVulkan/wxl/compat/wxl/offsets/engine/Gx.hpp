@@ -47,7 +47,8 @@ namespace wxl::offsets::engine::gx
     constexpr size_t kGxBufStreamOffset    = offsetof(CGxBuf, m_index);
     constexpr size_t kGxBufStreamStride    = offsetof(CGxBuf, m_itemSize);
 
-    constexpr unsigned kVsConstRegisters = 256;
+    // CoA64: CGxDevice keeps 1024 rows (ShadowConstants::Count); retail race palettes run past c255.
+    constexpr unsigned kVsConstRegisters = 1024;
 
     // Engine statics, as addresses of the x64 objects (wxlcompat, compat/Engine.cpp).
     inline const uintptr_t kGxDevicePtr     = wxlcompat::GxDevicePtrAddress();

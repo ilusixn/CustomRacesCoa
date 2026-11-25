@@ -147,7 +147,10 @@ namespace wxlvk::draw
         // writes one uniform slice per draw without knowing which shader it is for -- which is what
         // the translated shaders want: `regs.v[N]` is the engine's `cN`.
         static constexpr uint32_t kVertexRegs     = 64;
-        static constexpr uint32_t kVertexRegsHigh = 256; ///< the whole file: the 256-row slice class
+        static constexpr uint32_t kVertexRegsHigh = 256; ///< the 256-row slice class
+        // CoA64: retail race palettes (246 bones x 3 rows from c31); 1000 rows keep the slice under 16 KiB.
+        static constexpr uint32_t kVertexRegsRetail = 1000;
+        static constexpr bool HighClass(uint32_t vconst) { return vconst > kVertexRegs; }
         static constexpr uint32_t kPixelRegs      = 16;
         /// The one pixel row the reader writes over the registers, for EVERY draw: (FogColor.rgb /
         /// 255, 1 when the master fog bit and render state 12 are both on, else 0). Safe because no

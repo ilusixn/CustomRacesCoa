@@ -240,11 +240,14 @@ namespace wxlvk::vk::pipelines::detail
     constexpr uint32_t kSliceBytes256 = kHeadBytes + Cmd::kVertexRegsHigh * 16;
     static_assert(sizeof(Cmd::vertexConst) == Cmd::kVertexRegs * 16, "regs.v[0..63] is Cmd::vertexConst");
     static_assert(kSliceBytes64 == 1296 && kSliceBytes256 == 4368, "the two slice classes");
+    // CoA64: the retail class; under the 16 KiB maxUniformBufferRange every Vulkan device offers.
+    constexpr uint32_t kSliceBytesRetail = kHeadBytes + Cmd::kVertexRegsRetail * 16;
+    static_assert(kSliceBytesRetail <= 16384, "the retail slice fits the guaranteed uniform range");
 
     /// The ring's descriptor range: the larger class, so one descriptor serves both. A slice of
     /// either class therefore needs this much room ahead of the cursor, since the bind's valid
     /// usage is offset + range <= the buffer's size.
-    constexpr uint32_t kRingRange = kSliceBytes256;
+    constexpr uint32_t kRingRange = kSliceBytesRetail;
 
     /// Bytes per slot. The cost is address space, since a host-visible buffer is mapped for its
     /// life: 8 MiB per slot is one of src/vulkan/Memory.cpp's host-visible blocks, and holds 5461
@@ -504,6 +507,7 @@ namespace wxlvk::vk::pipelines::detail
         uint32_t         ringAlign                                    = 1;
         uint32_t         padded64                                     = kSliceBytes64;  ///< a class-64 slice at ringAlign
         uint32_t         padded256                                    = kSliceBytes256; ///< a class-256 slice at ringAlign
+        uint32_t         paddedRetail                                 = kSliceBytesRetail; ///< CoA64: a class-1000 slice
 
         // What a frame spills into once its ring buffer or its descriptor pool
         // is full. Index 0 of ringActive / poolActive is the slot's own.

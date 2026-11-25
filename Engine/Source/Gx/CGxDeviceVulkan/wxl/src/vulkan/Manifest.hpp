@@ -130,7 +130,7 @@ namespace wxlvk::vk::manifest
         char     spv[kPathChars];  ///< relative to shaders/translated/, forward slashes
         Kind     kind;
         Profile  profile;
-        uint16_t vconst;           ///< 64 or 256: rows of regs.v[] the vertex module declares
+        uint16_t vconst;           ///< 64, 256 or 1000 (CoA64 retail races): rows of regs.v[] the vertex module declares
         uint16_t pconst;           ///< 16: rows of regs.p[]
         uint16_t samplerMask;      ///< pixel: bit s set for `sampler s ...`
         uint16_t cubeMask;         ///< pixel: bit s set when that sampler is a cube

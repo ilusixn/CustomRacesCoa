@@ -207,9 +207,9 @@ namespace
         // registry answered differently at record time and at build time (a name resolved by the
         // manifest's name table rather than by a create). The draw is skipped rather than issued with
         // a stale palette.
-        if (entry->vconst == Cmd::kVertexRegsHigh)
+        if (Cmd::HighClass(entry->vconst))
         {
-            if (c.vconst != Cmd::kVertexRegsHigh)
+            if (c.vconst != entry->vconst)
             {
                 if (!s.loggedClassMismatch)
                 {

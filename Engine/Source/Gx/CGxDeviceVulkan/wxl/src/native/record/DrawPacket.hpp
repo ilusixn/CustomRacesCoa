@@ -55,6 +55,7 @@ struct alignas(64) DrawPacket {
         // Reject an invalid span instead of hiding it by truncation. Native code can
         // fall back synchronously to its original path without losing a draw.
         if ((c.vconst==C::kVertexRegsHigh && c.highRows>hi) || c.paletteCount>pal) return false;
+        if (c.vconst>C::kVertexRegsHigh) return false;   // CoA64: retail rows past the 256-row packet record directly
         // CP1: vertexConst is an embedded fixed-function scratch array. Shader draws
         // consume vertexRows, snapshotted below, and never consume this scratch array.
         // Keep the fixed-function copy: diagnostics still read cmd.vertexConst directly.
@@ -100,6 +101,7 @@ struct alignas(64) DrawPacket {
         constexpr uint32_t hiMax=C::kVertexRegsHigh-C::kVertexRegs;
         constexpr uint32_t pal=C::kVertexRegsHigh-C::kPaletteBase;
         if ((c.vconst==C::kVertexRegsHigh && c.highRows>hiMax) || c.paletteCount>pal) return false;
+        if (c.vconst>C::kVertexRegsHigh) return false;   // CoA64: as Snapshot
         if (lo<=hi && hi>=C::kVertexRegsHigh) return false;
         constexpr size_t scratchEnd=offsetof(C,vertexConst)+sizeof(C::vertexConst);
         std::memcpy(&cmd,&c,offsetof(C,vertexConst));

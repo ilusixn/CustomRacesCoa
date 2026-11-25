@@ -194,8 +194,10 @@ namespace
     /// (wxlvk::recordthread, DrawPacket::SnapshotDelta). Empty when lo > hi. Everything at the start: the record
     /// thread's copy of the file begins at zero, the file may not.
     uint32_t g_vsDeltaLo = 0;
-    uint32_t g_vsDeltaHi = kRegs - 1;
-    static_assert(kRegs == Cmd::kVertexRegsHigh, "MT5: the record thread's copy is the whole 256-row file");
+    // CoA64: the record thread mirrors rows below 256 only; draws reading higher rows record directly.
+    constexpr uint32_t kMirrorRows = Cmd::kVertexRegsHigh;
+    uint32_t g_vsDeltaHi = kMirrorRows - 1;
+    static_assert(kRegs >= Cmd::kVertexRegsRetail, "the register file holds every slice class");
 
     /// IShaderConstantsFlush, into g_vsRegs / g_psRegs: the dirty ranges [start, end] of both
     /// shadows, then the ranges reset to "none" (start 0xFF, end 0) as D3D leaves them.
@@ -213,8 +215,12 @@ namespace
             if (vs1 + 1u > g_vsHighWater) g_vsHighWater = vs1 + 1u;
             if (vs1 >= Cmd::kPaletteBase) ++g_paletteSerial;
             const bool deltaEmpty = g_vsDeltaLo > g_vsDeltaHi;   // Claude MT5
-            if (deltaEmpty || vs0 < g_vsDeltaLo) g_vsDeltaLo = vs0;
-            if (deltaEmpty || vs1 > g_vsDeltaHi) g_vsDeltaHi = vs1;
+            const uint32_t mirrorHi = vs1 < kMirrorRows ? vs1 : kMirrorRows - 1u;
+            if (vs0 < kMirrorRows)
+            {
+                if (deltaEmpty || vs0 < g_vsDeltaLo) g_vsDeltaLo = vs0;
+                if (deltaEmpty || mirrorHi > g_vsDeltaHi) g_vsDeltaHi = mirrorHi;
+            }
             any = true;
         }
         vs0 = 0xFFu;
@@ -465,11 +471,14 @@ namespace
         }
         // The 256-row class's ring slice copies only the rows the engine has ever written; so does
         // its bone-palette upload, which is made again only when a flush moved the serial.
-        c.highRows = g_vsHighWater > Cmd::kVertexRegs ? g_vsHighWater - Cmd::kVertexRegs : 0u;
+        // CoA64: capped at the draw's class, so a retail palette elsewhere keeps 256-row draws on the record thread.
+        const uint32_t classTop = c.vconst == Cmd::kVertexRegsRetail ? Cmd::kVertexRegsRetail : Cmd::kVertexRegsHigh;
+        const uint32_t water    = g_vsHighWater < classTop ? g_vsHighWater : classTop;
+        c.highRows = water > Cmd::kVertexRegs ? water - Cmd::kVertexRegs : 0u;
         if (c.vconst == Cmd::kVertexRegsHigh)
         {
             c.paletteRows   = &g_vsRegs[Cmd::kPaletteBase];
-            c.paletteCount  = g_vsHighWater > Cmd::kPaletteBase ? g_vsHighWater - Cmd::kPaletteBase : 0u;
+            c.paletteCount  = water > Cmd::kPaletteBase ? water - Cmd::kPaletteBase : 0u;
             c.paletteSerial = g_paletteSerial;
         }
         if (!wxlvk::native::impl::PlaceD3d(device, present::Extent(), c.viewport, c.scissor))
@@ -514,7 +523,7 @@ namespace wxlvk::native::impl
     const float (*VsRegisterFile())[4] { return g_vsRegs; }
     bool VsDelta(uint32_t& lo, uint32_t& hi) { lo = g_vsDeltaLo; hi = g_vsDeltaHi; return lo <= hi; }
     void VsDeltaTaken() { g_vsDeltaLo = kRegs; g_vsDeltaHi = 0; }
-    void VsDeltaAll() { g_vsDeltaLo = 0; g_vsDeltaHi = kRegs - 1; }
+    void VsDeltaAll() { g_vsDeltaLo = 0; g_vsDeltaHi = kMirrorRows - 1; }
 
     bool PlaceDraw(const void* device, const VkExtent2D& extent, VkViewport& viewport, VkRect2D& scissor)
     {

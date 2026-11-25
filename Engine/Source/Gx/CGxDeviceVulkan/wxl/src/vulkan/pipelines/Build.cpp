@@ -554,7 +554,8 @@ namespace wxlvk::vk::pipelines::detail
             out.writeMask = pr->samplerMask;
             out.cubeMask  = pr->cubeMask;
             // The variant declares the 64-row block: its slice is the 64-row class.
-            out.vconst    = pixelHigh ? Cmd::kVertexRegsHigh : (bones ? Cmd::kVertexRegs : vr->vconst); // HD: pixelHigh
+            out.vconst    = pixelHigh ? (vr->vconst > Cmd::kVertexRegsHigh ? vr->vconst : Cmd::kVertexRegsHigh)
+                                      : (bones ? Cmd::kVertexRegs : vr->vconst); // HD: pixelHigh; CoA64: retail keeps its class
             out.bones     = bones || terrainGpu;
             out.table     = terrainGpu;   // Claude B3
             out.wind      = windVar;

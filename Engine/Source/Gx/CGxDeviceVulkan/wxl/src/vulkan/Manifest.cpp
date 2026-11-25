@@ -216,7 +216,7 @@ namespace
             if (std::strncmp(t[i], "vconst=", 7) == 0)
             {
                 const long v = std::strtol(t[i] + 7, nullptr, 10);
-                if (v != 64 && v != 256) return false;
+                if (v != 64 && v != 256 && v != 1000) return false;   // CoA64: 1000 = retail race palettes
                 out.vconst = static_cast<uint16_t>(v);
                 haveV      = true;
             }

@@ -185,6 +185,7 @@ namespace wxlvk::vk::pipelines::detail
         s.ringAlign = static_cast<uint32_t>(align);
         s.padded64  = (kSliceBytes64 + s.ringAlign - 1) / s.ringAlign * s.ringAlign;
         s.padded256 = (kSliceBytes256 + s.ringAlign - 1) / s.ringAlign * s.ringAlign;
+        s.paddedRetail = (kSliceBytesRetail + s.ringAlign - 1) / s.ringAlign * s.ringAlign;
 
         // The point-size clamp. D3D clamps a vertex shader's oPts to the
         // POINTSIZE_MIN/MAX render states (81/82), which are not carried; Vulkan clamps
