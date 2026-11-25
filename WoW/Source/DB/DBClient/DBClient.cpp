@@ -1,6 +1,8 @@
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "CoA/Source/Modules/BridgeStoreClient.h"
 #include "WoW/Source/WorldClient/HD/HdArLight.h" // AR1: the world tables, ours
+#include "WoW/Source/Ui/Visuals.h"
+#include <cstdio>
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include "Engine/Source/ConsoleBase/IConsole.h"
 #include "Engine/Source/Storm/H/storm.h"
@@ -733,8 +735,17 @@ WowClientDB<SoundFilterRec> g_soundFilterDB;
 // STATIC: 0x00AD5120
 WowClientDB<SoundFilterElemRec> g_soundFilterElemDB;
 
-// AR1 (20 nov 2026): LightSkybox, LightIntBand, LightFloatBand and LightParams are no longer loaded
-// (were 0x00AF4998..0x00AF4A04). Their converted copy is forever_data\ar_world_light.txt (HD/HdArLight.h).
+// STATIC: 0x00AF4998
+WowClientDB<LightSkyboxRec> g_lightSkyboxDB;
+
+// STATIC: 0x00AF49BC
+WowClientDB_RLE<LightIntBandRec> g_lightIntBandDB;
+
+// STATIC: 0x00AF49E0
+WowClientDB_RLE<LightFloatBandRec> g_lightFloatBandDB;
+
+// STATIC: 0x00AF4A04
+WowClientDB<LightParamsRec> g_lightParamsDB;
 
 // STATIC: 0x00AF4A28
 WowClientDB<LightRec> g_lightDB;
@@ -854,6 +865,10 @@ static void StaticDBLoadAll(void (WowClientDB_Base::*loadFunction)(const char*, 
     (g_lfgDungeonExpansionDB.*loadFunction)(__FILE__, __LINE__);
     (g_lfgDungeonGroupDB.*loadFunction)(__FILE__, __LINE__);
     (g_lfgDungeonsDB.*loadFunction)(__FILE__, __LINE__);
+    (g_lightFloatBandDB.*loadFunction)(__FILE__, __LINE__);
+    (g_lightIntBandDB.*loadFunction)(__FILE__, __LINE__);
+    (g_lightParamsDB.*loadFunction)(__FILE__, __LINE__);
+    (g_lightSkyboxDB.*loadFunction)(__FILE__, __LINE__);
     (g_loadingScreensDB.*loadFunction)(__FILE__, __LINE__);
     (g_loadingScreenTaxiSplinesDB.*loadFunction)(__FILE__, __LINE__);
     (g_lockDB.*loadFunction)(__FILE__, __LINE__);
@@ -1131,8 +1146,17 @@ void ClientDBInitialize() {
     // CoA: AscLargeAlloc.cpp:Hook6348B0 (orig hook 0x6348B0) -- the DLL's detour on this load thunk looks each table up
     // in a list nothing fills and reports past a counter nothing raises: it only calls through, nothing to port (Ruling).
     StaticDBLoadAll(&WowClientDB_Base::Load);
-    // AR1 (20 nov 2026): Light, LiquidType and LiquidMaterial come from forever_data\ar_world_light.txt, not the .dbc.
-    HD::ArLight::LoadWorldTables(g_lightDB, g_liquidTypeDB, g_liquidMaterialDB);
+    // AR1: Light, LiquidType and LiquidMaterial from forever_data\ar_world_light.txt under Azeroth Remastered.
+    // CoA64: the other packs, or a game folder without Mado's data, keep the client's .dbc.
+    FILE* arTables = Visuals::Current() == Visuals::AzerothRemastered ? fopen("forever_data\\ar_world_light.txt", "rb") : nullptr;
+    if (arTables) {
+        fclose(arTables);
+        HD::ArLight::LoadWorldTables(g_lightDB, g_liquidTypeDB, g_liquidMaterialDB);
+    } else {
+        g_lightDB.Load(__FILE__, __LINE__);
+        g_liquidTypeDB.Load(__FILE__, __LINE__);
+        g_liquidMaterialDB.Load(__FILE__, __LINE__);
+    }
     GameTablesInitialize();
     InitResistances();
     InitTerrainTypeFlags();
