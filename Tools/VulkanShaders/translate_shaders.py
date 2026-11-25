@@ -106,6 +106,9 @@ def main(argv):
         argv2 += ['--extra-pixel', args.extra_pixel]
     if args.merge_into:
         argv2 += ['--merge-into', args.merge_into]
+        blobs = os.path.join(os.path.dirname(data), 'Vulkan', 'hd-blobs')
+        if os.path.isdir(blobs):
+            argv2 += ['--extra-blobs', blobs]   # the exe's own HD shaders (snow and the like)
     elif args.names:
         argv2 += ['--names', args.names]
         if args.print:

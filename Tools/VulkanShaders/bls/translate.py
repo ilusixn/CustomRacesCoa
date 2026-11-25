@@ -84,6 +84,7 @@ def main(argv):
     ap.add_argument('--glslang', default=None, help='glslang.exe (also $GLSLANG)')
     ap.add_argument('--extra-pixel', default=None, help='folder of raw ps_3_0 token streams (*.bin) to translate as extra pixel records, e.g. the native Retail glow permutations')
     ap.add_argument('--extra-vertex', default=None, help='folder of raw vs_3_0 token streams (*.bin) to translate as extra vertex records')
+    ap.add_argument('--extra-blobs', default=None, help='folder of shader blobs the exe dumped (Vulkan/hd-blobs), vertex or pixel by version')
     ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
     ap.add_argument('--merge-into', default=None, help='an installed VulkanShaders folder: translate only the records its manifest lacks and add them to it')
     args = ap.parse_args(argv)
@@ -118,6 +119,8 @@ def main(argv):
         recs += archive.extra_pixel_records(args.extra_pixel)
     if args.extra_vertex:
         recs += archive.extra_vertex_records(args.extra_vertex)
+    if args.extra_blobs and os.path.isdir(args.extra_blobs):
+        recs += archive.extra_blob_records(args.extra_blobs)
     # Fold byte-identical records: one module per md5, every Name:perm that has it listed.
     by_md5 = collections.OrderedDict()
     names = collections.defaultdict(list)

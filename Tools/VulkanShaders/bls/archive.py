@@ -210,3 +210,31 @@ def extra_pixel_records(folder):
             r.sh = None
         out.append(r)
     return out
+
+
+def extra_blob_records(folder):
+    """Records the exe dumped itself (Vulkan/hd-blobs/*.bin, its HD shaders), vertex or pixel by the version token."""
+    out = []
+    for fn in sorted(os.listdir(folder)):
+        if not fn.lower().endswith('.bin'):
+            continue
+        with open(os.path.join(folder, fn), 'rb') as f:
+            code = f.read()
+        if len(code) < 8:
+            continue
+        version = int.from_bytes(code[:4], 'little')
+        kind = {0xFFFE: 'vertex', 0xFFFF: 'pixel'}.get(version >> 16)
+        if kind is None:
+            continue
+        r = Record()
+        r.kind, r.name, r.perm = kind, os.path.splitext(fn)[0], 0
+        r.profile = '%s_%d_%d' % ('vs' if kind == 'vertex' else 'ps', (version >> 8) & 0xFF, version & 0xFF)
+        r.code = code
+        r.md5 = hashlib.md5(code).hexdigest()
+        r.hdr = (0, 0, 0, 0)
+        try:
+            r.sh = ir.decode(code)
+        except ValueError:
+            r.sh = None
+        out.append(r)
+    return out
