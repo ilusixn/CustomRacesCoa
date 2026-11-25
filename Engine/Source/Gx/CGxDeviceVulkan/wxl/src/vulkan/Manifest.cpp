@@ -43,6 +43,7 @@ namespace
 
     /// The manifest's place, relative to the DLL (src/common/ModulePath.hpp).
     constexpr const char* kManifestRelative = "shaders\\translated\\manifest.txt";
+    constexpr const char* kCoaManifestRelative = "shaders\\translated\\manifest-coa.txt";   // CoA64
 
     constexpr uint16_t kNoName = 0xFFFF;
 
@@ -469,23 +470,16 @@ namespace wxlvk::vk::manifest
         return h;
     }
 
-    bool Load()
+    // CoA64: an md5 already in the table, for the extra manifest.
+    bool Known(const char* md5)
     {
-        if (s.attempted) return s.loaded;
-        s.attempted = true;
+        for (uint32_t i = 0; i < s.recordCount; ++i)
+            if (std::memcmp(s.records[i].md5, md5, 32) == 0) return true;
+        return false;
+    }
 
-        const std::string path = wxlvk::path::Resolve(kManifestRelative);
-        std::string       text;
-        if (!ReadWhole(path, text))
-        {
-            // A deployment without the translator's output: only the hand-written rows can draw.
-            wxl::ScriptMgr::Log(WXL_LOG_WARN,
-                                "vulkan: manifest: no manifest at \"%s\"; no translated module "
-                                "will be used, only the hand-written pipelines draw",
-                                path.c_str());
-            return false;
-        }
-
+    void ParseText(std::string& text, bool extra)
+    {
         // Line by line, in place. A `record` line opens a record; every other line applies to the
         // record most recently opened. Blank lines are the contract's block separators and carry
         // no meaning here, so a manifest without them parses the same.
@@ -524,6 +518,11 @@ namespace wxlvk::vk::manifest
                     dropping = true;
                     continue;
                 }
+                if (extra && Known(r.md5))
+                {
+                    dropping = true;   // CoA64: Mado's own module wins
+                    continue;
+                }
                 currentIndex              = s.recordCount;
                 s.records[s.recordCount++] = r;
                 current                   = &s.records[currentIndex];
@@ -547,6 +546,35 @@ namespace wxlvk::vk::manifest
                     wxl::ScriptMgr::Log(WXL_LOG_WARN, "vulkan: manifest: line %u did not parse: \"%s\"",
                                         lineNo, tokens[0]);
             }
+        }
+
+    }
+
+    bool Load()
+    {
+        if (s.attempted) return s.loaded;
+        s.attempted = true;
+
+        const std::string path = wxlvk::path::Resolve(kManifestRelative);
+        std::string       text;
+        if (!ReadWhole(path, text))
+        {
+            // A deployment without the translator's output: only the hand-written rows can draw.
+            wxl::ScriptMgr::Log(WXL_LOG_WARN,
+                                "vulkan: manifest: no manifest at \"%s\"; no translated module "
+                                "will be used, only the hand-written pipelines draw",
+                                path.c_str());
+            return false;
+        }
+        ParseText(text, false);
+        // CoA64: records the player's client adds (AFK translates them), kept apart so the
+        // overlays' base_sha256 of manifest.txt still matches.
+        std::string coa;
+        if (ReadWhole(wxlvk::path::Resolve(kCoaManifestRelative), coa))
+        {
+            const uint32_t before = s.recordCount;
+            ParseText(coa, true);
+            wxl::ScriptMgr::Log(WXL_LOG_INFO, "vulkan: manifest: manifest-coa.txt added %u record(s)", s.recordCount - before);
         }
 
         // The companion links and the shadow-wind check, once every record is in the table.
