@@ -51,3 +51,8 @@ Still to do:
    pipelines layout), so AFK and the launcher translate the CoA client's shaders into `Vulkan/shaders/translated`
    on top of Mado's shipped set (his HD blobs come only with his release ZIP).
 3. Unit outline edge pass, Visuals pack 3 = Vulkan, WaystoneHD settings add-on, FSR/DLSS runtime DLLs in the voices ZIP.
+
+## Player ZIP (2026-11-25)
+
+- `Azeroth.Remastered-2026-11-24-BRUME1-English-v1.0.4.zip` is public at Shotboom12/Mados-Azeroth-Remastered, release v1.0.4 (457 MB).
+- Translated set: 2219 records in `manifest.txt` (1034 vconst=64, 1187 vconst=256); vertex 442 MB, pixel 588 MB, cata 4 MB.
