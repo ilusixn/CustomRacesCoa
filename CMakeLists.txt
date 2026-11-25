@@ -229,19 +229,44 @@ if(WOWDECOMP_FSR)
     endforeach()
 endif()
 
-# Claude 2026-11-02: NVIDIA DLSS Super Resolution (SDK 310.9.16 copied into ThirdParty/DLSS), in the FSR pass's place
-# (same world target, depth, motion and jitter). Needs WOWDECOMP_FSR. OFF: exactly the FSR build.
-option(WOWDECOMP_DLSS "Compile NVIDIA DLSS Super Resolution next to FSR (requires WOWDECOMP_FSR)" OFF)
+# Claude 2026-11-02: NVIDIA DLSS Super Resolution (SDK 310.9.16), in the FSR pass's place. Needs WOWDECOMP_FSR.
+# CoA64: the SDK is fetched from NVIDIA/DLSS into the build tree when ThirdParty/DLSS is absent; offline builds go without.
+option(WOWDECOMP_DLSS "Compile NVIDIA DLSS Super Resolution next to FSR (requires WOWDECOMP_FSR)" ON)
+set(WOWDECOMP_DLSS_FILES include/nvsdk_ngx.h include/nvsdk_ngx_defs.h include/nvsdk_ngx_defs_dlssd.h
+    include/nvsdk_ngx_defs_dlssg.h include/nvsdk_ngx_defs_vk.h include/nvsdk_ngx_helpers.h include/nvsdk_ngx_helpers_dlssd.h
+    include/nvsdk_ngx_helpers_dlssd_vk.h include/nvsdk_ngx_helpers_dlssg.h include/nvsdk_ngx_helpers_dlssg_vk.h
+    include/nvsdk_ngx_helpers_vk.h include/nvsdk_ngx_params.h include/nvsdk_ngx_params_dlssd.h include/nvsdk_ngx_params_dlssg.h
+    include/nvsdk_ngx_vk.h lib/Windows_x86_64/x64/nvsdk_ngx_d.lib lib/Windows_x86_64/rel/nvngx_dlss.dll
+    lib/Windows_x86_64/rel/nvngx_dlssg.dll LICENSE.txt)
+if(WOWDECOMP_DLSS AND NOT WOWDECOMP_FSR)
+    message(FATAL_ERROR "WOWDECOMP_DLSS requires WOWDECOMP_FSR=ON")
+endif()
 if(WOWDECOMP_DLSS)
-    if(NOT WOWDECOMP_FSR)
-        message(FATAL_ERROR "WOWDECOMP_DLSS requires WOWDECOMP_FSR=ON")
-    endif()
     set(WOWDECOMP_DLSS_DIR "${CMAKE_SOURCE_DIR}/ThirdParty/DLSS")
+    if(NOT EXISTS "${WOWDECOMP_DLSS_DIR}/include/nvsdk_ngx_vk.h")
+        set(WOWDECOMP_DLSS_DIR "${CMAKE_BINARY_DIR}/dlss-sdk-310.9.16")
+        foreach(DLSS_FILE ${WOWDECOMP_DLSS_FILES})
+            if(NOT EXISTS "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}")
+                message(STATUS "DLSS: fetching ${DLSS_FILE}")
+                file(DOWNLOAD "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/${DLSS_FILE}"
+                    "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}.part" STATUS DLSS_STATUS TLS_VERIFY ON)
+                list(GET DLSS_STATUS 0 DLSS_CODE)
+                if(DLSS_CODE EQUAL 0)
+                    file(RENAME "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}.part" "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}")
+                else()
+                    file(REMOVE "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}.part")
+                endif()
+            endif()
+        endforeach()
+    endif()
     foreach(DLSS_FILE include/nvsdk_ngx_vk.h lib/Windows_x86_64/x64/nvsdk_ngx_d.lib lib/Windows_x86_64/rel/nvngx_dlss.dll)
         if(NOT EXISTS "${WOWDECOMP_DLSS_DIR}/${DLSS_FILE}")
-            message(FATAL_ERROR "DLSS: ${WOWDECOMP_DLSS_DIR}/${DLSS_FILE} missing")
+            message(WARNING "DLSS: ${DLSS_FILE} unavailable, building without DLSS")
+            set(WOWDECOMP_DLSS OFF)
         endif()
     endforeach()
+endif()
+if(WOWDECOMP_DLSS)
     # Gx is made in Engine/Source/Gx: linking it from here needs CMP0079 (CMake 3.13+).
     if(POLICY CMP0079)
         cmake_policy(SET CMP0079 NEW)
