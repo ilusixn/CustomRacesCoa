@@ -37,9 +37,8 @@ bool HD::VulkanDevice() {
 }
 
 bool HD::ShaderSwapDevice() {
-    if (!g_theGxDevicePtr) return false;
-    EGxApi api = g_theGxDevicePtr->DeviceApi();
-    return api == GxApi_D3d9 || api == GxApi_D3d9Ex || api == GxApi_Vulkan;
+    // CoA64: the HD materials belong to Azeroth Remastered (Vulkan); stock, Lumenveil and LuxVelum keep Blizzard's.
+    return HD::VulkanDevice();
 }
 
 bool HD::ShaderKnown(const uint8_t* code, size_t size) {

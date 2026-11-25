@@ -1059,16 +1059,8 @@ void CDetailDoodadInst::AddDoodad(uint32_t id, const C3Vector& position, float r
     M2SkinProfile* skin = model->m_shared->m_skinData;
     uint32_t vertexCount = skin->m_vertices.m_count;
     uint32_t indexCount = skin->m_indices.m_count;
-    // Not in the original binary: a doodad with a GroundEffectDoodadWind.cdbc row bends its own way (the batch's
-    // c68), so it shares a batch only with doodads of its class. Its mapping from the (full: wowdecomp 666d04be)
-    static std::unordered_map<uint32_t, uint16_t> s_windClasses;
-    auto cached = s_windClasses.find(id);
-    if (cached == s_windClasses.end()) {
-        float rootV = 0.0f, tipV = 0.0f;
-        const bool mapped = ScanRootTip(model, rootV, tipV);
-        cached = s_windClasses.emplace(id, HD::GrassWindClassOf(id, mapped, rootV, tipV)).first;
-    }
-    const uint16_t windClass = cached->second;
+    // One wind class for all: Mado's grass wind (HdGrassWind) bends every plant itself.
+    const uint16_t windClass = 0;
 
     uint32_t i;
 
@@ -1166,7 +1158,6 @@ void CDetailDoodadInstBatch::Draw() {
 
     g_theGxDevicePtr->PrimIndexPtr(this->m_indexBuf);
     g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);
-    HD::DetailDoodadBatchConstants(this->m_windClass);  // not in the original binary: how this batch's plant bends
 
     CGxBatch batch;
     batch.m_primType = GxPrim_Triangles;

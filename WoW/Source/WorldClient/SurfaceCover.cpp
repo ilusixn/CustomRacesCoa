@@ -36,6 +36,7 @@
 #include "WoW/Source/WorldClient/CMapBaseObjLink.h"
 #include "WoW/Source/WorldClient/CustomTable.h"
 #include "WoW/Source/WorldClient/HD/HdSurfaceCover.h"
+#include "WoW/Source/WorldClient/HD/HdGxShader.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
 #include "WoW/Source/WorldClient/Map.h"
 #include "WoW/Source/WorldClient/MapArea.h"
@@ -1460,7 +1461,7 @@ void LightingConstants(bool patch) {
     }
     if (!remastered || mode == 0 || patch) {
         const float pixel[4] = { remastered && (mode == 1 || mode == 3) ? 1.0f : 0.0f, 0, 0, 0 };
-        g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 16, pixel, 1);
+        HD::PixelConstantsSet(16, pixel, 1);
     }
 }
 
@@ -1471,11 +1472,11 @@ void LookConstants(float breakup, bool big, bool patch, bool snow) {
         bright, bright, bright, snow ? 1.0f : 0.0f,
         std::min(1.0f, breakup * OptionCVars::Float(s_breakup, 0.0f, 3.0f, 1.0f)), big ? 1.0f : 0.0f, 0.35f, patch ? 1.0f : 0.0f,
     };
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 34, pixel, 2);
+    HD::PixelConstantsSet(34, pixel, 2);
     const float area[4] = {
         rect ? s_oi * kCell : 1e9f, rect ? s_oj * kCell : 1e9f, rect ? (s_oi + kCells) * kCell : -1e9f, rect ? (s_oj + kCells) * kCell : -1e9f,
     };
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 36, area, 1);
+    HD::PixelConstantsSet(36, area, 1);
 }
 
 }  // namespace
@@ -1744,7 +1745,7 @@ void SurfaceCover::DrawAfter(CMapRenderChunk* rc) {
         OptionCVars::Float(s_farLift, 0.0f, 5.0f, 0.1f), 1.0f / 600.0f, textured ? 1.0f : 0.0f, 0.0f,
     };
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 54, vertex, 2);
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 33, layerCover, 1);
+    HD::PixelConstantsSet(33, layerCover, 1);
     LookConstants(e.breakup, (CMap::header.m_flags & 0x4) != 0, false, e.snow);
 
     g_theGxDevicePtr->Draw(&rc->m_batch, 1);
@@ -1911,7 +1912,7 @@ void SurfaceCover::DrawNear() {
     };
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 54, vertex, 2);
     const float layers[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 33, layers, 1);
+    HD::PixelConstantsSet(33, layers, 1);
     LookConstants(s_nearBreakup, false, true, s_nearSnow);
 
     CGxBatch batch;

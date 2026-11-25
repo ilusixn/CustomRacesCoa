@@ -2,6 +2,7 @@
 #include "WoW/Source/WorldClient/DayNight.h"
 #include "Engine/Source/Os/TimeManager.h"
 #include "WoW/Source/WorldClient/HD/HdTime.h"
+#include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
 #include "WoW/Source/WorldClient/HD/HdWeatherBlend.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
@@ -82,7 +83,9 @@ bool HD::SunFollowsLight() {
 
 float HD::ShadowHeightScale() {
     RegisterCVars();
-    return s_hdShadowSun && s_hdShadowSun->m_intValue != 0 ? 1.0f : 5.0f;
+    // CoA64: Azeroth Remastered (Vulkan) only; the other visuals keep the original 5x steeper shadows.
+    bool vulkan = g_theGxDevicePtr && g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan;
+    return vulkan && s_hdShadowSun && s_hdShadowSun->m_intValue != 0 ? 1.0f : 5.0f;
 }
 
 int32_t HD::ShadowBillboardMode() {

@@ -669,18 +669,6 @@ void ClientRegisterConsoleCommands() {
     CDetailDoodad::RegisterCVars();
     GrassDensity::RegisterCVars();
     SurfaceCover::RegisterCVars();
-    HD::AO::RegisterCVars();
-    HD::Bloom::RegisterCVars();
-    HD::Fog::RegisterCVars();
-    HD::Grade::RegisterCVars();
-    HD::RegisterTimeCVars();
-    HD::RegisterContactShadowCVars();
-    HD::RegisterGICVars();
-    HD::RegisterTerrainCVars();
-    HD::RegisterMapObjCVars();
-    HD::RegisterDetailDoodadCVars();
-    HD::RegisterSkyCVars();
-    HD::RegisterWaterCVars();
 
     ConsoleCommandRegister("reloadUI", CCommand_ReloadUI, CATEGORY_GRAPHICS, nullptr);
     ConsoleCommandRegister("perf", CCommand_Perf, CATEGORY_DEBUG, nullptr);

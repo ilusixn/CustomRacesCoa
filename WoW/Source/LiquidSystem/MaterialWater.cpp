@@ -145,7 +145,6 @@ Liquid::CMaterialWaterFFP* Liquid::CMaterialWaterFFP::Create() {
 // VERIFY: a882be97 manual
 // OFFSET: 0x008A5590
 void Liquid::CMaterialWater::Render(Liquid::IEnvironment* environment, Liquid::IGeomFactory* geomFactory, Liquid::IWaveManager* waveManager, const C3Vector& cameraPos, const C44Matrix* transform, const CAaSphere* bounds, Liquid::CMaterialSettings* settings) {
-    HD::WaterSeen(1);  // not in the original binary: hdWaterInfo counts the materials drawn
     LuxVelumWaterDraw luxDraw(settings);
     CGxTex* texture1 = settings->GetTexture(0, settings->GetInt(1));
 
@@ -205,12 +204,8 @@ void Liquid::CMaterialWater::Render(Liquid::IEnvironment* environment, Liquid::I
         lightCount = 3;
     }
 
-    // Not in the original binary: hdWater draws this material with Azeroth Remastered's lake shaders (false = Blizzard's)
-    bool hdWater = HD::WaterBindLake(settings, Liquid::CMaterialWater::s_vertexShaders[lightCount], Liquid::CMaterialWater::s_pixelShader);
-    if (!hdWater) {
-        g_theGxDevicePtr->RsSet(GxRs_VertexShader, Liquid::CMaterialWater::s_vertexShaders[lightCount]);
-        g_theGxDevicePtr->RsSet(GxRs_PixelShader, Liquid::CMaterialWater::s_pixelShader);
-    }
+    g_theGxDevicePtr->RsSet(GxRs_VertexShader, Liquid::CMaterialWater::s_vertexShaders[lightCount]);
+    g_theGxDevicePtr->RsSet(GxRs_PixelShader, Liquid::CMaterialWater::s_pixelShader);
 
     CGxBuf* vertexBuf = nullptr;
     CGxBuf* indexBuf = nullptr;
@@ -224,14 +219,12 @@ void Liquid::CMaterialWater::Render(Liquid::IEnvironment* environment, Liquid::I
     GxPrimVertexPtr(vertexBuf, GxVBF_PNCT2);
     g_theGxDevicePtr->PrimIndexPtr(indexBuf);
     g_theGxDevicePtr->Draw(&batch, 1);
-    if (hdWater) HD::WaterAfterDraw();
     g_theGxDevicePtr->RsPop();
 }
 
 // VERIFY: b899ce66 manual
 // OFFSET: 0x008A5900
 void Liquid::CMaterialWaterNoSpec::Render(Liquid::IEnvironment* environment, Liquid::IGeomFactory* geomFactory, Liquid::IWaveManager* waveManager, const C3Vector& cameraPos, const C44Matrix* transform, const CAaSphere* bounds, Liquid::CMaterialSettings* settings) {
-    HD::WaterSeen(2);  // not in the original binary: hdWaterInfo counts the materials drawn
     LuxVelumWaterDraw luxDraw(settings);
     CGxTex* texture1 = settings->GetTexture(0, settings->GetInt(1));
 
@@ -291,12 +284,8 @@ void Liquid::CMaterialWaterNoSpec::Render(Liquid::IEnvironment* environment, Liq
         lightCount = 3;
     }
 
-    // Not in the original binary: hdWater draws this material with Azeroth Remastered's lake shaders (false = Blizzard's)
-    bool hdWater = HD::WaterBindLake(settings, Liquid::CMaterialWaterNoSpec::s_vertexShaders[lightCount], Liquid::CMaterialWaterNoSpec::s_pixelShader);
-    if (!hdWater) {
-        g_theGxDevicePtr->RsSet(GxRs_VertexShader, Liquid::CMaterialWaterNoSpec::s_vertexShaders[lightCount]);
-        g_theGxDevicePtr->RsSet(GxRs_PixelShader, Liquid::CMaterialWaterNoSpec::s_pixelShader);
-    }
+    g_theGxDevicePtr->RsSet(GxRs_VertexShader, Liquid::CMaterialWaterNoSpec::s_vertexShaders[lightCount]);
+    g_theGxDevicePtr->RsSet(GxRs_PixelShader, Liquid::CMaterialWaterNoSpec::s_pixelShader);
 
     CGxBuf* vertexBuf = nullptr;
     CGxBuf* indexBuf = nullptr;
@@ -310,14 +299,12 @@ void Liquid::CMaterialWaterNoSpec::Render(Liquid::IEnvironment* environment, Liq
     GxPrimVertexPtr(vertexBuf, GxVBF_PNCT2);
     g_theGxDevicePtr->PrimIndexPtr(indexBuf);
     g_theGxDevicePtr->Draw(&batch, 1);
-    if (hdWater) HD::WaterAfterDraw();
     g_theGxDevicePtr->RsPop();
 }
 
 // VERIFY: 556f1caa manual
 // OFFSET: 0x008A5C70
 void Liquid::CMaterialWaterFFP::Render(Liquid::IEnvironment* environment, Liquid::IGeomFactory* geomFactory, Liquid::IWaveManager* waveManager, const C3Vector& cameraPos, const C44Matrix* transform, const CAaSphere* bounds, Liquid::CMaterialSettings* settings) {
-    HD::WaterSeen(3);  // not in the original binary: hdWaterInfo counts the materials drawn
     CGxTex* texture1 = settings->GetTexture(0, settings->GetInt(1));
 
     if (!texture1) {
