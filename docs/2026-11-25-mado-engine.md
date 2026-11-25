@@ -76,3 +76,26 @@ Still to do:
 - Translator: Mado layout on `--merge-into` of his set (see Tools/VulkanShaders/README.md). Checked against his
   modules: same decorations apart from `p[16]`. AFK translates into every set (AFK-Realm, not yet released).
 - Open: CoA-only records miss Mado's HD lamp/sun terms (his translator injects them; records keep stock lighting).
+
+## Status 2026-11-25 (night): first test build
+
+Done since the evening:
+
+- Living Azeroth grass on Mado's grass shader, his shader and its FSR/G-buffer variants untouched: plant classes
+  (GroundEffectDoodadWind.cdbc) as per-batch c54..c58, the world wind (LivingWind) as per-chunk wave strength, the
+  units near the player as the chunk's parting centre. `hdGrassWindFollowWorld`, `hdGrassReactUnits`, `...UnitScale`
+  and `...MountedScale` are back for the Living Azeroth options page.
+- Missed Mado header changes merged (float day time in `DayNight*.h`, shadow callbacks in `ShadowQuery.h`, horizon index
+  in `MapLowDetail.cpp`, D3D device); D3D9 packs keep the 3.3.5 light bands (`g_light*DB`, `InterpolateIntBand`).
+- Syntax check of every changed file and the Vulkan HD layer with mingw (MSVC-only noise aside): clean.
+- The exe sets `WXL_VK_MIP_BIAS` from `hdFSR`/`hdDLSS`/`hdFSRQuality` as Mado's launcher script did.
+- DLSS SDK fetched at configure time; FSR runtime DLLs copied only when present (players get them with Mado's data).
+- AFK (not released): Mado's data package from Shotboom's v1.0.4 release when Visuals is 3; translation into
+  `manifest-coa.txt`. Voices branch `mado-engine`: GraphicsData.zip with Mado's `forever_data`.
+
+Open:
+
+- Living Azeroth snow under Azeroth Remastered reads the terrain's HD constants; on Mado's terrain its light may differ.
+- NVIDIA frame generation (DLSS-G, in the SDK as `nvngx_dlssg`): FSR 3.1 frame generation runs on NVIDIA cards meanwhile.
+- CoA-only shaders (retail races) have stock lighting, not Mado's lamp terms.
+- The unit outline edge pass of the old backend: no CoA64 code uses it (only the Esteria reference tree), nothing to port.
