@@ -27,3 +27,13 @@ Branch `mado-engine`. Madominator gave Chris permission to use his Azeroth Remas
 
 - Mado's backend reads `Vulkan/shaders/translated/manifest.txt`; ours was `VulkanShaders/manifest.txt`.
 - DLSS needs NVIDIA's SDK (v310.9.16) in `ThirdParty/DLSS`; NVIDIA's license forbids committing it.
+
+## Blocker found 2026-11-25
+
+- Mado's backend draws DX9 shaders only through his own translated set (`Vulkan/shaders/translated`, manifest
+  records with `vconst=64|256 pconst=16`, `bones` variants, HD-LAMP-DELTA markers). His translator
+  (`tools/bls_tools`, `hd_blobs.py`) is not in the published repository, and our translator writes Esteria's format
+  (`vconst=64|512|1024 pconst=20`, `pext`, companions) for Esteria's pipeline layout.
+- Retail models (CoA Custom races) need vertex rows beyond 256 (Esteria: 512/1024); Mado's backend knows 64 and 256.
+- Without his translator the CoA client's own shaders (CoA Custom, HD pack, retail races) cannot be translated for
+  this backend. Asked Chris to ask Mado for it.
