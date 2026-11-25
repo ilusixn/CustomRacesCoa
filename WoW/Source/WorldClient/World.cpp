@@ -1496,8 +1496,7 @@ void DayNight::Update(int32_t reset, const C3Vector* cameraPos) {
         if (glare < HDShadowDiag::glareMin) HDShadowDiag::glareMin = glare;
         if (glare > HDShadowDiag::glareMax) HDShadowDiag::glareMax = glare;
         // HD: hdSunGlareDim (default 0): looking at the sun no longer darkens the world. The glare follows an
-        // occlusion query of the sun; with hdSunPath 1 the sun is low, often behind swaying leaves, and the
-        // up to 35% darkening of all the light flickered over the whole screen.
+        // (full note: docs/2026-11-25-mado-engine-notes.md)
         glare *= HD::SunGlareDim();
         if (glare > HDShadowDiag::glareUsed) HDShadowDiag::glareUsed = glare;
     }
@@ -2244,10 +2243,8 @@ void CWorldScene::CullHorizon(CRect* rect) {
     g_theGxDevicePtr->XformSetProjection(savedProjection);
 }
 
-// Claude LV11 2026-11-14 ("Objets lumineux : distance", hdLitObjDist in HdCataViewDistance). A map doodad whose model has
-// M2 lights (the lights hdExtraLamps adds included) keeps its light out to LitFadeEnd(): its size level no longer hides
-// it, and out of the frame or behind an obstacle it stays animated (its lights live) without being drawn.
-// LitFadeEnd() 0 (Normal) = Blizzard: none of this runs.
+// Claude LV11 (hdLitObjDist): a doodad with M2 lights keeps them out to LitFadeEnd(), animated even when not drawn.
+// LitFadeEnd() 0 (Normal) = Blizzard.
 static bool HdLitDoodad(const CMapDoodadDef* doodadDef) {
     if (!(HD::CataViewDistance::LitFadeEnd() > 0.0f)) {
         return false;
@@ -2285,8 +2282,7 @@ static float HdLitAlpha(const CMapDoodadDef* doodadDef, float distSq) {
 }
 
 // A lit doodad out of the frame or hidden by an obstacle, whose sphere grown by 15 yd still meets the frame (tested by
-// the caller): near enough, it stays animated with the fade Add would give it (its lights reach the screen), not drawn.
-// Same path as Blizzard's 10 yd rule. false = too far, left to Blizzard's rule.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 static bool HdKeepLitDoodad(CMapDoodadDef* doodadDef) {
     const C3Vector delta = doodadDef->m_sphere.c - CWorldScene::s_activeWorldView;
     const float alpha = HdLitAlpha(doodadDef, delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
@@ -3062,8 +3058,7 @@ void CWorldScene::Update(C3Vector* camPos, C3Vector* camTarget) {
     CWorldScene::frustumIndex = 0;
     CWorldScene::frustumStack[0].CalcPlanesFromCorners(CWorldScene::s_frustumCorners);
     // HD: Cata water (Vulkan): the map chunks, their doodads, the map objects and the liquids are added to the sort
-    // table with this frustum (CMapArea::Update -> AddMapChunk), before Render widens its own: widen it here too, or a
-    // tree just off the screen is never drawn and its reflection pops out (the plane is last frame's, HdCataMirror.h)
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     HD::CataMirrorWidenCulling();
 
     CMapChunk::farCornerIndex = 0;
@@ -4187,8 +4182,7 @@ void CWorldScene::AddDoodadDefs(TSList<CMapBaseObjLink, TSGetExplicitLink<CMapBa
 }
 
 // Claude B4 (24 nov 2026): CullDoodadsExterior, same doodads, same order, same statements, from an array kept per chunk
-// (void as soon as one is linked or unlinked, m_hdLinkGen, or changes size level, HD::GpuFixed::ListGeneration) instead of the
-// linked list: the next doodads are fetched from memory ahead, and the small far ones without a lamp are not in it.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 struct HdCullEntry {
     CMapDoodadDef* doodad;
     uint32_t level;
@@ -4441,8 +4435,7 @@ void CWorldScene::CullDoodadsInterior(TSList<CMapBaseObjLink, TSGetExplicitLink<
 }
 
 // Claude TRI2 (25 nov 2026): CullChunks' statements, one kind at a time over the whole sort entry instead of one chunk at a
-// time (the horizon only moves after the entry, UpdateOcclusion): what each kind reads is asked from memory for all of
-// them first, and the frustums are tested 4 planes at once. Same float operations, same chunks, same doodads, same order.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 static bool HdTri2() {
     static CVar* cvar = CVar::Register("hdTri2", "HD (Claude TRI2) : 1 = le tri des morceaux de terrain et de leurs objets fait par etapes regroupees (meme "
                                        "resultat, moins d'attentes de memoire) ; 0 = comme avant", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);

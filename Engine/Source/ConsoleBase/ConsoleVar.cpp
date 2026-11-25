@@ -303,10 +303,7 @@ const char* (*g_cvarSaveValueHook)(const char* name, const char* value);
 // CoA: set by CoA::AttachMiscClient.
 const char* (*g_cvarSetHook)(CVar* cvar, const char* value);
 
-// HD (OPT2, 2026-11-04): a value too long for the 260-byte line lost its closing quote and newline,
-// so the next setting of Config.wtf was glued to it and lost at the next load (seen with long HD
-// status texts such as hdCataRenderPerfInfo / hdSunInfo). The value is clipped instead; short values
-// are written exactly as before.
+// HD (OPT2): a value too long for the 260-byte line is clipped, so the next Config.wtf setting keeps its line.
 static const char* HdFitCvarValue(const char* name, const char* value, char (&clipped)[260]) {
     if (!value) {
         return "";

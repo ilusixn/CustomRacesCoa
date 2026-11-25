@@ -40,13 +40,8 @@ class CM2Shared;
 class CTexture;
 class M2ModelBone;
 
-// Claude CACHE1d (17 nov 2026): sun shadow draw of the fixed models, independent of the camera.
-// The original draw puts a model in light space as world * (-camera) * camera rotation (bone 0), then
-// camera rotation inverse * light matrix (c14..c16): the float rounding of that chain follows every camera
-// turn, so the same scenery drawn twice with the camera turned in between differs by tiny depth steps and a
-// few edge texels. With this state active, a one-bone section (bone 0) of a model that isWorld() accepts is
-// drawn with world * (-origin) and the light matrix built around origin (the band centre): the result then
-// depends on the scenery, the band centre and the sun only, the same in every pass that draws it.
+// Claude CACHE1d: sun shadows of fixed models drawn around the band centre, not the camera, so passes match to the
+// texel (docs/2026-11-25-mado-engine-notes.md).
 namespace HD::ShadowWorld {
     struct State {
         bool active = false;
@@ -342,20 +337,14 @@ class CM2Model {
     void HdPrepareShadowGather();
     void HdCollectShadowBatches(CModelBatchList& untextured, CModelBatchList& textured);
     // Claude voie B: the batches HdCollectShadowBatches takes for this model, when every one of them can be drawn by the
-    // GPU (one bone, combo 0, shared vertices, nothing AnimateSM would animate, bone 0 = world * view in both Animate
-    // and AnimateSM). Per batch: its index, textured (blend mode != 0), its texture (textured), its bone influences.
-    // false: the model stays on the CPU path.
-    // Claude voie B: every shadow batch this model can ever take is drawable from bone rows the CPU writes (the INST1
-    // conditions: shared vertices, no optimized geometry, no attachment, 1..75 bones a section). Animated models,
-    // several bones and billboards included: the CPU still animates them (AnimateSM) and writes their rows.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     bool HdGpuFixedCpuOk() const;
     // Claude B4: `bones` (not null) = the animated form: several bones, the full Animate's bones (HdGpuAnimRecord), each
     // batch's bone count in `bones`.
     bool HdGpuFixedBatches(uint16_t* batches, uint8_t* textured, CTexture** textures, uint16_t* influences, uint32_t max,
                            uint32_t& count, uint16_t* bones = nullptr) const;
     // Claude B4: this model's bones for the GPU (GpuFixedCull.comp, ANIM): those the batches use and their parents, with
-    // their keys. `relocs`: the places of `rec` holding an offset into `rec`. `slots`: bone -> its place in the record.
-    // false: the CPU keeps it (a bone or a track of a kind the GPU does not do exactly).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     bool HdGpuAnimRecord(const uint16_t* batches, uint32_t count, std::vector<uint32_t>& rec, std::vector<uint32_t>& relocs,
                          std::vector<uint16_t>& slots) const;
     // Claude B4: this frame's words of an animated model: bone 0's time and sequence (AnimateMT's), then the loops' times.
@@ -582,8 +571,7 @@ extern void (*g_m2ReleaseHook)(CM2Model* model);
 // AscGeosets.cpp:0x101A1440 -- replaces SetGeometryVisible's loaded-model branch (CoA::GeosetsClient sets it).
 extern void (*g_m2SetGeometryVisibleHook)(CM2Model* model, uint32_t first, uint32_t last, int32_t visible);
 // CoA: AscCrashContext.cpp (installer FUN_1019dc80) -- the crash report's M2 recorders: called with the hooked
-// function's address (0x821C77 for CM2Scene::Animate's IsDrawable call, 0x81F8F0 for CM2Scene::CreateModel) and the
-// model's file name ("" without shared data).
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 extern void (*g_m2CrashRecordHook)(uint32_t origHook, const char* name);
 // The model's file name for the recorders (shared +0x3C), "" without shared data.
 const char* M2CrashName(const CM2Model* model);

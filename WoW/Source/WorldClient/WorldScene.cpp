@@ -176,9 +176,8 @@ void CWorldScene::ScaleFadeDist(float scale) {
     CWorldView::s_fadeDistSqr[4] = CWorldScene::s_fadeDist[4] * CWorldScene::s_fadeDist[4];
     CWorldScene::s_fadeDistMinSqr[4] = CWorldScene::s_fadeDistMin[4] * CWorldScene::s_fadeDistMin[4];
 
-    // Claude LV11 2026-11-14 ("Objets : distance", hdObjDist): tiny, small and medium objects kept at least this far; the
-    // fade range stays Blizzard's. Level 3 never ends before level 2 (GetFadeLevelForDistance stays increasing); level 4
-    // unchanged. Normal (0) changes nothing.
+    // Claude LV11 (hdObjDist): tiny, small and medium objects kept at least this far; level 3 never ends before
+    // level 2. Normal (0) changes nothing.
     for (uint32_t i = 0; i < 4; i++) {
         const float end = i < 3 ? HD::CataViewDistance::ObjFadeEnd(i) : CWorldScene::s_fadeDist[2];
 

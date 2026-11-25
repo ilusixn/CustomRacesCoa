@@ -39,9 +39,8 @@ namespace {
     float s_refreshDegrees=.5f;
     int32_t s_nextSunBand=0;
     bool s_texelSnap=true;
-    // Claude 2026-11-04 lot S3 (hdShadowFarEvery): cascaded mode only. The 640 yd cascade (band 2) is gathered, queried and
-    // drawn every N frames; between them it keeps its texture, its centre (m_lastPos) and the sun it was drawn with, so
-    // the matrices PostUpdate builds still match the texture. 1 = every frame, the original path.
+    // Claude S3 (hdShadowFarEvery): the 640 yd cascade is drawn every N frames and keeps its texture, centre and sun
+    // in between. 1 = every frame.
     int32_t s_farEvery=1;uint32_t s_farCounter=0;bool s_farValid=false;C3Vector s_farSun;
 #ifdef WOWDECOMP_VULKAN
     // GPT CACHE1: the reference is private to the proof and never published to samplers.
@@ -515,7 +514,6 @@ int32_t CShadowCache::ValidateShadowMode(EShadowMode mode) {
 
                 case GxApi_D3d10:
                 case GxApi_D3d11:
-                case GxApi_Vulkan: // takes the R32F colour-target path (CGxDeviceVulkanCaps.cpp)
                     return depthFormat;
 
                 case GxApi_GLL:
@@ -544,7 +542,6 @@ int32_t CShadowCache::ValidateShadowMode(EShadowMode mode) {
 
                 case GxApi_D3d10:
                 case GxApi_D3d11:
-                case GxApi_Vulkan:
                     return depthFormat;
 
                 default:
@@ -1194,8 +1191,7 @@ void CShadowCache::RenderBands(CShadowCacheQueryData& data) {
             uint64_t count = 0, different = 0, nonFinite = 0, detail[6] = {};
             float maxDelta = 0.0f;
             // Claude CACHE1d: the reference draws everything fresh in one pass, in the order of the composition
-            // (buildings, fixed models, then the mobile casters): two casters at the same depth to the 24-bit depth
-            // test keep the same winner, so what is compared is the reuse of the layer alone.
+            // (full note: docs/2026-11-25-mado-engine-notes.md)
             s_drawingSplitReference = true;
             const bool referenceDrawn = original && s_renderCallback(data, i, original, nullptr, band.m_dir, RenderSun(i));
             s_drawingSplitReference = false;
@@ -1248,8 +1244,7 @@ void CShadowCache::RenderBands(CShadowCacheQueryData& data) {
             // 4 texels in 184 million, 0.00024 yd at most), so only a real error (>= 0.001 yd or non finite) rejects.
             const bool rejected = compared && (nonFinite || deltaYards >= 0.001);
             // Claude CACHE1c: on a failure, draw the static layer again now and compare it with the kept one.
-            // Same: the kept layer is still right and the error is in the dynamic pass or the composition.
-            // Different: what the layer holds changed without the key seeing it (the camera, or a caster).
+            // (full note: docs/2026-11-25-mado-engine-notes.md)
             bool freshCompared = false;
             uint64_t freshCount = 0, freshDifferent = 0, freshNonFinite = 0, freshDetail[6] = {};
             float freshDelta = 0.0f;

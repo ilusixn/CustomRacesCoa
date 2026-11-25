@@ -1,3 +1,4 @@
+#include "WoW/Source/WorldClient/HD/HdCataHorizonIndex.h"
 #include "MapLowDetail.h"
 #include "WoW/Source/WorldClient/WorldConstants.h"
 #include <cmath>
@@ -106,7 +107,10 @@ void CMapLowDetail::CullHorizonAreas(const C3Vector* pos) {
         }
     }
 
-    for (uint32_t i = 0; i < this->m_mapObjDefList.Count(); i++) {
+    const auto hdSelection = HD::CataHorizonIndex::Select(this);
+    const uint32_t hdCount = hdSelection.indexed ? hdSelection.count : this->m_mapObjDefList.Count();
+    for (uint32_t n = 0; n < hdCount; n++) {
+        const uint32_t i = hdSelection.indexed ? hdSelection.ids[n] : n;
         CMapObjDef* def = this->m_mapObjDefList.m_data[i];
 
         if (def->m_owner->m_isGroupLoaded && !CWorldScene::FrustumCull(&def->m_bbox) && !CWorldOcclusion::QueryVolumes(&def->m_sphere)) {
@@ -118,6 +122,7 @@ void CMapLowDetail::CullHorizonAreas(const C3Vector* pos) {
 // VERIFY: ba76c774 manual
 // OFFSET: 0x007CC310
 void CMapLowDetail::Load(const char* mapPath, const char* mapName) {
+    HD::CataHorizonIndex::Clear(this);
     char fileName[256];
     SFileImpl* file;
 
@@ -246,6 +251,7 @@ void CMapLowDetail::Load(const char* mapPath, const char* mapName) {
         mapObjDef->m_refCount++;
         this->m_mapObjDefList.m_data[i] = mapObjDef;
     }
+    HD::CataHorizonIndex::Build(this); // allocation only during WDL load, ready for a runtime toggle
 }
 
 // VERIFY: c20afbce manual
@@ -412,6 +418,8 @@ void CMap::BuildLowDetailGridIndices(uint16_t* holes, int32_t pass, CGxBuf* buf)
 // VERIFY: f803b515 manual
 // OFFSET: 0x007CC770
 void CMapLowDetail::Unload() {
+    HD::CataHorizonIndex::Clear(this); // before releasing any native references
+
     for (uint32_t i = 0; i < 4096; i++) {
         if (this->m_areas[i]) {
             CMap::FreeAreaLow(this->m_areas[i]);

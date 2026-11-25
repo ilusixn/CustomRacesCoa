@@ -1939,9 +1939,8 @@ void CMap::ProcessChunkLiquidUpdateList() {
 // VERIFY: cd78794a manual
 // OFFSET: 0x007B54A0
 void CMap::ProcessDetailDoodadUpdateList() {
-    // Claude 2026-11-04 lot C2: the ages are no longer counted one by one (the whole list, hdGrassKeep frames of grass,
-    // walked every frame). m_age holds the grass clock of the last draw and the list is in draw order (World.cpp puts a
-    // drawn instance at its tail), so the walk stops at the first instance not yet due: same frees, same order.
+    // Claude C2: m_age is the grass clock of the last draw and the list is in draw order, so the walk stops at the
+    // first instance not yet due: same frees, same order.
     const uint32_t clock = ++HD::g_detailDoodadClock;
     CDetailDoodadInst* inst = CMap::s_detailDoodadUpdateList.Head();
     uint32_t keep = HD::DetailDoodadKeepFrames(); // HD: hdGrassKeep, 0 = native

@@ -1694,9 +1694,7 @@ void CGxDevice::DeviceCreatePools() {
     this->m_indexPool = this->PoolCreate(GxPoolTarget_Index, GxPoolUsage_Stream, s_streamIndexPoolSize, GxPoolHintBit_Unk3, "Stream_idx");
 }
 
-// HD: with a file named hd_dump_shaders next to the exe, every shader the client loads is appended to
-// hd_shader_dump.bin ("HDSH", name length, file name, permutation, code size, D3D bytecode) so the HD passes can
-// be written against the original shaders. Local study only, never shared.
+// HD: hd_dump_shaders beside the exe appends every loaded shader to hd_shader_dump.bin (local study only).
 static void HdDumpShaders(const char* filename, CGxShader** shaders, uint32_t permutations) {
     static int32_t enabled = -1;
     if (enabled < 0) {
@@ -1916,8 +1914,7 @@ void CGxDevice::WaitForFPSCap() {
 
 #if defined(WOWDECOMP_ARCH_64)
     // HD P1 (Claude 2026-11-04): the cap kept to the performance counter. The original sleeps whole milliseconds
-    // (Sleep, ~1-16 ms granularity) and restarts from the late wake-up, so a capped frame rate wobbles. Here each
-    // frame waits for its exact slot and the cadence is kept; a frame later than its slot starts the cadence again.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     static int64_t s_nextFrameQpc = 0;
     const int64_t frequency = OsQpcFrequency();
     const int64_t period = frequency / maxFps;

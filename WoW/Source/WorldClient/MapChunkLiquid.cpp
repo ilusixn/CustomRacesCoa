@@ -286,9 +286,8 @@ CAaSphere* CChunkLiquid::GetSphere() {
     return &this->m_sphere;
 }
 
-// Claude B3: the chunks' water buffers share their pools, up to 64 buffers a page (native/Pools.cpp follows 64 drawn
-// ranges of a dynamic pool), so that draws with the same state go out as one (HdCataWater.cpp). A freed place is taken
-// again by a buffer of the same sizes; a page goes when its last buffer does.
+// Claude B3: chunk water buffers share pools of 64 (native/Pools.cpp), so draws of one state go out as one;
+// a freed place goes to a buffer of the same sizes.
 struct HdLiquidPage {
     struct Slot {
         uint32_t vertexAt, vertexBytes, indexAt, indexBytes;

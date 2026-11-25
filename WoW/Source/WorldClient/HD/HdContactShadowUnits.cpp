@@ -17,7 +17,7 @@ namespace {
     // keeps the max units nearest to the camera
     int32_t EnumUnit(WOWGUID guid, void* param) {
         Gather& g = *static_cast<Gather*>(param);
-        CGObject_C* object = ClntObjMgrObjectPtr(guid, TYPEMASK_UNIT, __FILE__, __LINE__);
+        CGObject_C* object = ClntObjMgrObjectPtr(guid, TYPE_UNIT, __FILE__, __LINE__);
         if (!object) return 1;
         C3Vector pos = object->GetPosition();
         float height = object->m_height * object->m_scale;

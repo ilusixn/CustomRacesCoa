@@ -2200,10 +2200,8 @@ void DayNight::DoAreaLights(CurrentLight* light, int32_t underwater) {
     }
 }
 
-// HD lot LV8 (Claude 2026-11-13): hdFogEndMin = shortest distance (yards) at which the outdoor fog of Eastern Kingdoms
-// and Kalimdor (maps 0 and 1) may close. Light.dbc gives each zone its own fog end (Arathi 278-444, Elwynn 444-500,
-// Mulgore 1333): a short one is a white wall that follows the camera. Only the end is raised (never past the far clip);
-// the zone's fog colour, its start ratio and the bands Lumenveil reads (m_bands) are unchanged. 0 = original 3.3.5.
+// HD LV8: hdFogEndMin, the shortest outdoor fog end on maps 0 and 1 (never past the far clip); 0 = original 3.3.5.
+// Only the end moves: colour, start ratio and the bands Lumenveil reads stay.
 static CVar* s_hdFogEndMin = nullptr;
 static float HdFogEndFloor(float end, float farClip) {
     if (!s_hdFogEndMin) {
@@ -2228,8 +2226,7 @@ void DayNight::UpdateFog() {
     DNInfo& info = DayNight::g_dnInfo;
     float end = info.m_farClip;
     // CoA: AscGraphics.cpp:FUN_1025ebf0 (Extensions.dll patch 0x7F1777 / 0x7F19F4 / 0x7F1A13 / 0x7F1A1B / 0x7F1A49) -- with
-    // fogOverride on and a fogDensity other than 1.0 the five density stores below are NOPed, so m_fog.m_density keeps
-    // the DLL's value (the x87 stack the NOPed fstp leave behind has no x64 counterpart).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     const bool densityStores = CoA::Graphics::FogDensityStores();
 
     if (s_fogOverride) {

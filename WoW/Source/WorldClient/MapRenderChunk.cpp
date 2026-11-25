@@ -594,10 +594,6 @@ CMapRenderChunk::~CMapRenderChunk() {
 
 // VERIFY: 2d552482 manual
 // OFFSET: 0x007BA600
-// Claude 2026-11-04 lot C3: hdTerrainPool, terrain pool size x N (1 = native). The native pool holds 2r^2+1 chunks
-// (r = far clip in chunks) and keeps a chunk's buffer 2 s after it leaves the view: turning the camera fills it, the
-// remaining chunks get stream buffers and rebuild their vertices every frame (measured 4 nov: ~800 a frame, the
-// terrain stage doubles in the turning hitches). Same vertices either way: same image.
 static CVar* s_hdTerrainPool;
 
 static bool HdTerrainPoolChanged(CVar*, const char*, const char* value, void*) {

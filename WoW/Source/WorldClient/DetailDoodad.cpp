@@ -69,8 +69,7 @@ static uint32_t unk_D1C4DC;
 static uint32_t unk_D1C4E8;
 
 // HD: hdGrassBuffers -- number of persistent vertex/index buffer pairs for the grass batches. The 3.3.5 client
-// keeps 128; past that each batch gets a stream buffer and refills its vertices every frame (long view distance:
-// hundreds of refills a frame). 0 = native 128.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 static CVar* s_hdGrassBuffers;
 static CVar* s_hdGrassKeep;
 uint32_t HD::g_detailDoodadClock = 0; // Claude 2026-11-04 lot C2 (HdDetailDoodad.h)
@@ -97,8 +96,7 @@ static uint32_t HdGrassBufferPairs() {
 }
 
 // HD: hdGrassPack. The pools keep hdGrassBuffers pairs' worth of bytes, but a batch takes only the vertices and
-// indices it uses (in units of kHdPackUnit) instead of a whole 4096-item pair, and there are kHdPackObjects
-// times more buffer objects; so the same memory keeps several times more grass ready. 0 = native fixed pairs.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 static CVar* s_hdGrassPack;
 static bool s_hdPacked; // the current pools were made for hdGrassPack
 constexpr uint32_t kHdPackUnit = 64;
@@ -317,8 +315,7 @@ static void AcquireBuffers(uint32_t vertexCount, CGxBuf** vertexBuf, uint32_t in
     uint32_t count = CDetailDoodad::s_freeGxBufs.Count();
 
     // HD: hdGrassPack, the pair is placed on ranges of its own size. Pools full: the grass longest off screen gives
-    // its buffers back first (the update list holds only off-screen grass while the visible grass is being drawn,
-    // oldest first); nothing left to give -> stream buffers as when no pair is left.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     if (count && s_hdPacked) {
         CDetailDoodadInst* oldest = CMap::s_detailDoodadUpdateList.Head();
 
@@ -355,11 +352,8 @@ static void AcquireBuffers(uint32_t vertexCount, CGxBuf** vertexBuf, uint32_t in
     }
 }
 
-// HD: hdGrassBuffers. Acquire and fill the persistent buffers of every grass batch about to be drawn BEFORE
-// the first grass draw of the frame. The Vulkan device copies a whole dynamic pool (copy on write) when a lock
-// overlaps bytes a draw of this frame already bound, and with hundreds of batches it counts the pool as wholly
-// drawn: a fill between two draws (a chunk coming into view) then copied the large pool -- the camera stutter.
-// Stream buffers are left to Draw, as before.
+// HD: hdGrassBuffers fills every grass batch before the frame's first grass draw, so the Vulkan pool is not
+// copied mid-frame (the camera stutter). Stream buffers are left to Draw.
 void HD::DetailDoodadPrepareBuffers() {
     if (!s_hdGrassBuffers || s_hdGrassBuffers->m_intValue == 0) {
         return;
@@ -1060,8 +1054,16 @@ void CDetailDoodadInst::AddDoodad(uint32_t id, const C3Vector& position, float r
     M2SkinProfile* skin = model->m_shared->m_skinData;
     uint32_t vertexCount = skin->m_vertices.m_count;
     uint32_t indexCount = skin->m_indices.m_count;
-    // One wind class for all: Mado's grass wind (HdGrassWind) bends every plant itself.
-    const uint16_t windClass = 0;
+    // CoA64 (Living Azeroth): a doodad with a GroundEffectDoodadWind.cdbc row bends its own way, so it shares a
+    // batch only with doodads of its class; its mapping comes from the model when the row leaves it unset.
+    static std::unordered_map<uint32_t, uint16_t> s_windClasses;
+    auto cached = s_windClasses.find(id);
+    if (cached == s_windClasses.end()) {
+        float rootV = 0.0f, tipV = 0.0f;
+        const bool mapped = ScanRootTip(model, rootV, tipV);
+        cached = s_windClasses.emplace(id, HD::GrassWindClassOf(id, mapped, rootV, tipV)).first;
+    }
+    const uint16_t windClass = cached->second;
 
     uint32_t i;
 
@@ -1116,8 +1118,7 @@ void CDetailDoodadInstBatch::Draw() {
     }
 
     // HD: hdGrassBuffers. DetailDoodadPrepareBuffers already handed out and filled the persistent pairs; a
-    // batch still without one draws from stream buffers, and a persistent pair is never filled here, after
-    // a draw of this frame (the Vulkan device would copy the whole dynamic pool). Native path otherwise.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     bool hdPrepared = s_hdGrassBuffers && s_hdGrassBuffers->m_intValue != 0;
 
     if (!this->m_vertexBuf || this->m_vertexBuf->m_pool->m_usage == GxPoolUsage_Stream) {
@@ -1159,6 +1160,7 @@ void CDetailDoodadInstBatch::Draw() {
 
     g_theGxDevicePtr->PrimIndexPtr(this->m_indexBuf);
     g_theGxDevicePtr->RsSet(GxRs_Texture0, gxTex);
+    HD::DetailDoodadBatchConstants(this->m_windClass);  // CoA64: how this batch's plant bends
 
     CGxBatch batch;
     batch.m_primType = GxPrim_Triangles;

@@ -92,9 +92,8 @@ bool Liquid::CChunkGeomFactory::SetTransform(C44Matrix* transform) {
 // VERIFY: 05f0b938 manual
 // OFFSET: 0x007D43F0
 void Liquid::CMeshGeomFactory::GetBuffers(EGxVertexBufferFormat format, CGxBuf** vertexBuf, CGxBuf** indexBuf, CGxBatch* batch) {
-    // HD: the group's liquid buffers are built for one vertex format; hdCataWater draws a map object's water as
-    // GxVBF_PNCT2, the 3.3.5 procedural water as GxVBF_PT2: on a change, give the blocks back so they are made and
-    // filled again in the new layout (the same as CChunkGeomFactory::GetBuffers below)
+    // HD: hdCataWater draws a map object's water as GxVBF_PNCT2, the procedural one as GxVBF_PT2; on a format change
+    // the blocks go back and are made again in the new layout.
     static std::map<const CMapObjGroup*, EGxVertexBufferFormat> s_hdFormats;
     auto hdFormat = s_hdFormats.find(this->m_mapObjGroup);
     if (hdFormat != s_hdFormats.end() && hdFormat->second != format && this->m_mapObjGroup->m_liquidVertsBlock) {

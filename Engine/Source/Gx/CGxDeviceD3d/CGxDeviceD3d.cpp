@@ -27,6 +27,15 @@ bool g_hdDepthRestoring = false;
 // HD: hdFog diagnostic, told about every scene clear (D3DCLEAR_* flags)
 void (*g_hdOnClear)(DWORD flags) = nullptr;
 
+// HD: Waystone HD hook, set by WoW/Source/WorldClient/HD/HdFog.cpp (frees its depth texture before a device reset)
+void (*g_hdBeforeReleaseD3d)() = nullptr;
+// HD: Waystone HD hook, set by HdFog.cpp: picks the depth buffer when a render target is bound
+IDirect3DSurface9* (*g_hdDepthOverride)(IDirect3DSurface9* color, IDirect3DSurface9* depth) = nullptr;
+// HD: true while DeviceRestoreDepthSurface asks g_hdDepthOverride (hdFog diagnostic)
+bool g_hdDepthRestoring = false;
+// HD: hdFog diagnostic, told about every scene clear (D3DCLEAR_* flags)
+void (*g_hdOnClear)(DWORD flags) = nullptr;
+
 typedef IDirect3D9* (WINAPI* Direct3DCreate9Proc)(UINT sdkVersion);
 
 LuxCallbacks* g_luxVelum = nullptr;

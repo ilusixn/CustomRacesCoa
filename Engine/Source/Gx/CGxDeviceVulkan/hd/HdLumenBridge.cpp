@@ -370,7 +370,7 @@ void FillUnits(HD::Lumen::Source::FrameInputs& e) {
     u0.feet[0]=mp.x;u0.feet[1]=mp.y;u0.feet[2]=mp.z;u0.boundingRadius=me->m_unit->m_unitFieldBoundingradius;u0.target=-1;u0.guid=me->m_obj?me->m_obj->m_guid.m_guid:0;
     e.unitCount=1;
     if(!CGGameUI::m_lockedTarget) return;
-    CGUnit_C* t=static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGGameUI::m_lockedTarget,TYPEMASK_UNIT,__FILE__,__LINE__));
+    CGUnit_C* t=static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(CGGameUI::m_lockedTarget,TYPE_UNIT,__FILE__,__LINE__));
     if(!t||!t->m_unit||t==me) return;
     const C3Vector tp=t->GetPosition();
     if(!std::isfinite(tp.x)||!std::isfinite(tp.y)||!std::isfinite(tp.z)) return;
@@ -387,7 +387,7 @@ void FillUnits(HD::Lumen::Source::FrameInputs& e) {
 struct ShadowUnitScan {HD::Lumen::NativeFrame* frame;float camera[3];};
 int32_t ShadowUnitFound(WOWGUID guid,void* param) {
     auto* scan=static_cast<ShadowUnitScan*>(param);auto& f=*scan->frame;
-    CGUnit_C* u=static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid,TYPEMASK_UNIT,__FILE__,__LINE__));
+    CGUnit_C* u=static_cast<CGUnit_C*>(ClntObjMgrObjectPtr(guid,TYPE_UNIT,__FILE__,__LINE__));
     if(!u||!u->m_unit) return 1;
     const C3Vector p=u->GetPosition();
     if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)) return 1;

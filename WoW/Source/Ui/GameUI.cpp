@@ -184,8 +184,7 @@
 #include "WoW/Source/DB/Rec/CreatureTypeRec.h"
 #include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h" // HD: hdCataRenderPerf
 // Claude METEO1 (16 nov 2026) : hdWeatherFixe 1 = la meteo affichee est GELEE telle qu'elle est (aucun saut a l'ecran : For Ever
-// melange son ciel et sa lumiere selon l'intensite de la meteo, forcer un temps clair faisait sauter tout l'eclairage) ; les
-// changements envoyes par le serveur sont gardes de cote. 0 = s'il en est arrive un, il est applique avec sa propre transition.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 namespace {
 struct HdServerWeather { bool known = false; bool pending = false; uint32_t type = 0; float intensity = 0.0f; const WeatherRec* rec = nullptr; float transition = 1.0f; int32_t kit = -1; };
 HdServerWeather s_hdServerWeather;
@@ -7654,12 +7653,8 @@ void CGGameUI::Shutdown() {
     s_taintEvents.InternalClear(0);
 }
 
-// Claude 2026-11-12 lot CF1 : vol en Azeroth selon Cataclysm 15595.
-// 15595 (Unit_C.cpp FlyingMountAllowed) : bit 0x2 des mountFlags de la sous-zone puis de la zone, puis licence 90267
-// sur les cartes 0 et 1. AreaTable 15595 (SHA256 292F75A7...) : les 926 aires WotLK des cartes 0 et 1 y ont mountFlags 0xF. Une aire est volable sauf si elle
-// porte le drapeau WotLK 0x20000000 ou si elle-meme ou un de ses parents est dans hdCataFlightNoFly.
-// Le module serveur mod-cata-flight applique exactement la meme regle (meme liste, meme licence).
-// hdCataFlight 0 (defaut) = comportement WotLK inchange.
+// Claude CF1: flying in Azeroth as Cataclysm 15595 decides (mountFlags 0x2, licence 90267, hdCataFlightNoFly).
+// hdCataFlight 0 (default) keeps WotLK; docs/2026-11-25-mado-engine-notes.md.
 static CVar* s_hdCataFlight = nullptr;
 static CVar* s_hdCataFlightLicense = nullptr;
 static CVar* s_hdCataFlightNoFly = nullptr;

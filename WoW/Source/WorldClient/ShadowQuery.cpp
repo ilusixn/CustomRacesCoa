@@ -82,34 +82,18 @@ float CShadowQuery::s_cutoffHeight;
 ShadowQueryBuffers CShadowQuery::s_bandBuffers[3];
 
 // Claude 2026-11-08 lot RM1: the terrain itself is never drawn in the sun shadow maps (RenderCallback only draws WMO
-// groups and M2 batches). The dark zigzags at the foot of the hills (Tanaris) come from big rock / cliff M2 models set
-// into the hills: their parts under the ground still cast in the map, since the ground does not hide them there.
-//   hdSunBigRock N     : with the Vulkan sun shadows, an M2 doodad without leaf cards (no billboard bone: not a tree) whose
-//                        radius is above N yards casts no sun shadow. 0 = off (exactly as before RM1). Default 15.
-//   hdSunBigRockList 1 : once, writes Logs\soleil-gros-modeles.txt (every caster of 4 yd or more: band, radius, leaves,
-//                        removed or kept, file name), then goes back to 0.
-// Small rocks, trees, buildings (WMO), characters and the grass (detail doodads, not in these maps) are not touched.
-// Claude 2026-11-08 lot RM2: the Tanaris hills are terrain with the SAME small rocks (tanarisrock02/03, 5 to 8 yd) sunk into
-// them (hdSunBigRockList, 8 nov). Their sunk parts cast the zigzags; their size alone cannot tell them from a rock lying on
-// the sand. So, anywhere in the world:
-//   hdSunBuriedRock F  : an M2 doodad without leaf cards whose box is buried in the terrain by at least F of its height
-//                        (highest ground under 9 points of its footprint) casts no sun shadow. 0 = off. Default .5.
-//                        A rock lying on the ground (sunk 10 to 30 %) keeps its shadow. Computed once per doodad.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 namespace {
     CVar* s_hdSunBigRock = nullptr;
     CVar* s_hdSunBigRockList = nullptr;
     CVar* s_hdSunBuriedRock = nullptr; // Claude 2026-11-08 lot RM2
     // Claude 2026-11-08 lot RM4: hdSunCasters, which kinds of objects go into the sun shadow maps (Vulkan sun shadows only).
-    //   1 = models on the ground (rocks, props), 2 = buildings/WMO pieces, 4 = models inside a WMO, 8 = units and game
-    //   objects. Default 15 = all, as before. Any change of hdSunCasters/hdSunBigRock/hdSunBuriedRock redraws every band
-    //   at once (no need to walk). hdSunBigRockList now lists every band and the WMO pieces and objects too.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     CVar* s_hdSunCasters = nullptr;
     CVar* s_hdSunBuriedSlope = nullptr; // Claude 2026-11-12 lot OB1
     FILE* s_hdBigRockFile = nullptr;
     // Claude 2026-11-13 lot LV5-SH1: hdSunTreeNames 1 (default) = a model counts as a tree/vegetation, and is never
-    // removed by hdSunBigRock/hdSunBuriedRock, if it has billboard bones OR its file name / folder names vegetation
-    // (tree, pine, palm, bush...) OR it has an alpha-key material (leaf cards) and its name is not a rock/cliff.
-    // 0 = before LV5-SH1 (billboard bones only: many trees without billboard bones lost their sun shadow).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     CVar* s_hdSunTreeNames = nullptr;
     std::unordered_map<const CM2Shared*, bool> s_hdVegetation;
 
@@ -195,8 +179,7 @@ namespace {
     }
 
     // Claude 2026-11-12 lot OB1: + slope, the relief under the doodad (height range / footprint width, 5 x 5 points
-    // over the whole footprint). A part sunk in FLAT ground can never cast a false shadow: a ray from a lit ground point
-    // toward the sun only goes up and never meets it. Only a doodad set into a slope (rocks in the Tanaris hills) can.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     struct HdBuriedEntry { float bottom; float top; float fraction; float slope; };
     std::unordered_map<const CMapDoodadDef*, HdBuriedEntry> s_hdBuried;
 
@@ -310,10 +293,7 @@ namespace {
     }
 
     // Claude CPU-D: HdSkipBigRock's answer read without writing anything, for the query's worker threads (phase A, while
-    // the main thread only reads too): the same statements on the same values, the caches only looked up. -1 = it is
-    // not known so (a cache would have to be filled, or the list file is open): the main thread asks HdSkipBigRock.
-    // HdBigRockRegister has run on the main thread before. `control` (the proof's control): the burial limit and the slope
-    // rule forgotten (every model that is no plant and has a burial known is removed), which the proof must count.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     int HdSkipBigRockPeek(const CMapDoodadDef* doodad, CM2Model* model, bool control) {
 #ifdef WOWDECOMP_VULKAN
         if (!HD::VulkanShadows::FullCasters()) return 0;
@@ -377,10 +357,7 @@ namespace {
     // camera-independent in every sun shadow pass (HD::ShadowWorld). Filled by the gathers of this frame.
     bool s_worldFrame = false;
     // Claude CACHE1e: a 64-bit frame stamp in two spare words of the model (zeroed by its constructor) instead of a
-    // hash set: same answer, without the 8k inserts and lookups per frame. It never wraps.
-    // unused_0016 holds what was decided for the model in the frame of the stamp: bit 0 decided, bit 1 fixed
-    // (IsStaticShadowCandidate), bit 2 drawn camera-independent. The answer cannot change inside one frame: the
-    // shadow passes do not animate or move anything.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     uint64_t s_worldStamp = 0;
     bool SeenThisFrame(const CM2Model* model) {
         return s_worldStamp && model->unused_02EC == uint32_t(s_worldStamp) && model->unused_007C == uint32_t(s_worldStamp >> 32);
@@ -428,8 +405,7 @@ namespace {
     }
 
     // GPT CACHE1: only consider map doodads and exclude ambiguous animation tracks.
-    // mainAnimated: the main render already ran the full Animate on this model this frame, so bone 0 may carry a
-    // bone transform. Otherwise AnimateSM has just written bone 0 = world * view exactly and no check is needed.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     bool IsStaticShadowCandidate(const CM2Model& model, bool mainAnimated) {
         if (!(model.m_fFlags & 1) || model.m_alpha != 1.0f || model.m_attachParent
             || !model.m_shared || !model.m_shared->m_data || model.GetBillboardBoneCount())
@@ -533,8 +509,7 @@ namespace {
                         const auto& section = shared->m_skinSections[batch.m_skinSectionIndex];
                         const auto& combos = shared->m_data->m_boneCombos;
                         // Claude CACHE1d: bone 0 alone, the sections drawn camera-independent
-                        // (HD::ShadowWorld::WorldSection). A section without bone draws with whatever
-                        // world-view matrix the previous draw left, so it stays with the mobile casters.
+                        // (full note: docs/2026-11-25-mado-engine-notes.md)
                         cacheable = section.m_boneCount == 1 && section.m_boneComboIndex < combos.m_count
                             && combos[section.m_boneComboIndex] == 0;
                     }
@@ -552,23 +527,8 @@ namespace {
         classify(buffers.m_textured, firstTextured, flags.textured);
     }
 
-    // ---------------------------------------------------------------------------------------------------------------
-    // Claude PARQ2 (17 nov 2026): the sun gathers on several cores, same lists to the bit.
-    // The query writes its gathers down (s_hdReqs) instead of doing them (same arguments, same order). At its end:
-    //   1. workers: the models are split into 8 groups by their address, so a model always goes to the same worker,
-    //      which does its requests in the original order. For a "simple" model (no attach parent, no attached child,
-    //      no billboard bone, loaded) everything its gather writes is in itself (AnimateSM: bone 0, alpha, its own
-    //      tracks; the CACHE1e decision in its spare words): the worker does the whole original gather of each request
-    //      (HdPrepareShadowGather then HdCollectShadowBatches, the cache decision with the original statements) into
-    //      its group's lists. A model's state when its batches are chosen is what it is in the original at that moment:
-    //      only its own earlier requests wrote it.
-    //   2. main thread, in the original order: the same for the other models (attachments, billboards, models still
-    //      loading), whose gathers write into other models or allocate.
-    //   3. main thread: every request's batches appended to its band list in the original order (same Add, same 0x2000
-    //      cap), then the original classification (flags and counters) over its range.
-    // hdShadowGatherThreads 0 = the original gathers inside the query. hdShadowGatherCheck 1 = every 121 queries (all
-    // the queries of a frame in turn), the whole query is done again the original way and every list and flag is
-    // compared (Logs\preuve-soleil.txt).
+    // Claude PARQ2: the sun gathers run on 8 workers by model address, then in the original order on the main thread;
+    // same lists to the bit (docs/2026-11-25-mado-engine-notes.md). hdShadowGatherThreads 0 = original.
     CVar* s_hdGatherThreads = nullptr;
     CVar* s_hdGatherCheck = nullptr;
 
@@ -836,11 +796,7 @@ namespace {
 
 #ifdef WOWDECOMP_VULKAN
     // GPT CACHE1b: the texture a textured shadow batch is drawn with, exactly as RenderBatchShadowMap picks it
-    // (nullptr = the draw is skipped, for example while the texture is still streaming).
-    // Claude CACHE1d: what a texture gives the alpha test of a shadow draw besides its pointer: its content
-    // generation (a streamed texture keeps its pointer) and its sampler flags. The main render sets the wrap mode
-    // of a texture from the material of each model it draws (CM2SceneRender, MapObj), so a texture the camera
-    // starts to see can change from clamp to repeat and move the cut of an alpha-tested edge by a texel.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     uint64_t StaticShadowTextureState(const CGxTex* texture) {
         uint32_t flags = 0;
         static_assert(sizeof(texture->m_flags) == sizeof(flags));
@@ -1451,8 +1407,7 @@ void CShadowQuery::AllocBuffers() {
         buffers.m_untextured.m_count = 0;
         buffers.m_textured.m_count = 0;
         // Claude BANDE1: the lists grow instead of stopping at 0x2000 batches / 0x800 groups (Darkshire square at
-        // Extreme: ~10 400 model batches in the far band, the rest dropped, which ones depending on the camera: the
-        // ground's sun shadow flickered). A grown capacity is kept from frame to frame.
+        // (full note: docs/2026-11-25-mado-engine-notes.md)
         buffers.m_untextured.m_grows = true;
         buffers.m_textured.m_grows = true;
 
@@ -1507,9 +1462,6 @@ static bool HdBandGroupRoom(ShadowQueryBuffers& buffers) {
 
 // VERIFY: 3e3dfd04 manual
 // OFFSET: 0x007BD200
-// Claude MESB1 (22 nov 2026, mesure seulement, avec hdCataRenderPerf 1): for each sun band, how often its caster
-// lists are byte for byte those of the previous band query, and how often its centre and the sun are the same.
-// Decides whether keeping a band's lists from one frame to the next can pay. Logs\mesure-bandes.txt every 1000 queries.
 namespace {
     struct HdBandMemo { std::vector<CModelBatch> u, t; C3Vector pos, sun; bool valid = false; };
     HdBandMemo s_hdBandMemo[3];
@@ -1727,9 +1679,7 @@ void CShadowQuery::QueryBands(CShadowCacheQueryData& data) {
 }
 
 // HD: hdShadowBillboard. Billboarded M2 parts (the leaf cards of big trees) get their bones turned toward the
-// camera in CM2Model::Animate, and the shadow pass reused those bones, so their shadow turned with the camera.
-// During the shadow pass only, turn them toward the sun instead (1), or hide them (2, test), then put the
-// camera bones back for the normal render. 0 = original.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 namespace {
     struct HdSavedBone {
         C44Matrix* bone;
@@ -1962,9 +1912,7 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
     }
 
     // The generic Clear helper rebinds depth. Keep the dedicated attachment for a static layer,
-    // including the empty case, so its clear is what gets copied into the composition.
-    // GPT CACHE1b: WMO groups are drawn in pass 1 only, so the dynamic passes (2, 3) ignore them here.
-    // hdShadowStaticGroups 0: the groups are drawn in the dynamic pass instead (the layer then holds only M2 batches).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     const bool groupsInLayer = !s_shadowStaticGroups || s_shadowStaticGroups->m_intValue;
     const bool staticDraw = CShadowCache::IsDrawingStaticLayers();
     const uint32_t groupsInPass = !staticDraw ? ((layerPass == 2 || layerPass == 3) ? 0 : buffers.m_groupCount)
@@ -2031,9 +1979,7 @@ int32_t CShadowQuery::RenderCallback(CShadowCacheQueryData& data, int32_t band, 
     g_theGxDevicePtr->ShaderConstantsSet(GxSh_Pixel, 0, constants, 1);
     CShaderEffect::s_shadowValue = CShadowCache::GetShadowValue();
     // Claude CACHE1d: the shadow vertex shader is chosen by SetDefaultShaders from the lighting state the last
-    // lit draw of the main render left (lit or not, local light count): it changes with what the camera looks at
-    // and moves the cut of alpha-tested leaves by a texel. While the cache is on the shadow pass picks it from a
-    // fixed state (unlit, no local light), restored after the pass.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     const int32_t savedLightEnabled = CShaderEffect::s_lightEnabled;
     const uint32_t savedLocalLights = CShaderEffect::s_localLightCount;
     const bool fixedShaderState = s_worldFrame;
@@ -2380,9 +2326,7 @@ bool CWorldScene::IsBeyondFadeDistance(const C3Vector& position, uint32_t fadeLe
 }
 
 // HD: which doodads a shadow band takes must not depend on the camera. The engine measured the fade distance from
-// the camera (s_activeWorldView): a camera a few yards away (collision, zoom, a turn) dropped a third of the trees
-// from the shadow maps, and every shadow on screen changed at once (flicker with a still view). With the Vulkan
-// shadows (full casters) the distance is taken from the band's own centre, which only moves with the player.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 static bool ShadowBeyondFade(const CShadowCacheQueryData& data, int32_t band, const C3Vector& position, uint32_t fadeLevel) {
 #ifdef WOWDECOMP_VULKAN
     if (HD::VulkanShadows::FullCasters()) {
@@ -2392,10 +2336,7 @@ static bool ShadowBeyondFade(const CShadowCacheQueryData& data, int32_t band, co
         float dz = position.z - centre.z;
         float limit = CWorldScene::s_fadeDistMinSqr[fadeLevel];
         // HD: hdShadowCasterFade. The fade distance (25 yd for small doodads, 90 for trees) measured from the band's
-        // centre, which follows the player in 2..16 yd steps: a bush or a tree near that distance left the shadow map
-        // and came back at each step, so its shadow blinked at precise places as the player moved (where it fell
-        // depended on the sun). Band 0 now keeps every caster in its box; band 1 keeps them 40 yd past the fade
-        // distance, beyond band 0 where its own shadows show.
+        // (full note: docs/2026-11-25-mado-engine-notes.md)
         if (HD::ShadowCasterFade()) {
             if (band == 0) return false;
             if (band == 1) {
@@ -2633,21 +2574,7 @@ void CShadowQuery::QueryMapObjDefs(CShadowCacheQueryData& data, int32_t firstBan
 }
 
 // Claude PARQ1 (16 nov 2026): the sun terrain query of a band on several threads, same result. QueryTerrainBand walks
-// the band's chunk rectangle row by row; for each chunk that passes the box and frustum tests, each linked doodad not yet
-// stamped in this band is stamped, counted, and goes through a series of tests; those that pass them all reach
-// HdCasterKind, HdSkipBigRock and the gather. Every test only reads (boxes, band frustums, fade distance, the model's
-// billboard count), so they give the same answer at every visit of a doodad.
-// Phase A (workers, one row each): every link is tested. A doodad stamped before this query step (s_stamp) is left as the
-// original leaves it. A doodad that fails the tests gets its stamp (s_stamp) and is counted once (an atomic exchange
-// tells which visit stamped it). A doodad that passes gets the mark W (s_stamp ^ 0x80, never s_stamp) and goes into
-// its row's list, at every visit.
-// Phase B (this thread): the lists in row order, then column, then link order (the original order); the first time a
-// doodad shows (still W) it gets its stamp and goes through HdCasterKind, HdSkipBigRock and the gather, with the
-// original statements; a later time (stamp already s_stamp) is skipped, as the original skips it. So the same doodads
-// reach the skip tests and the gathers, in the same order, and every visited doodad ends with stamp s_stamp.
-// hdShadowQueryThreads = worker threads (0 = the original loop); hdShadowQueryCheck 1 = before phase A, the original
-// walk again without any write (its own seen set), and afterwards its ordered list of doodads that reach the skip tests,
-// its counters and the final stamps compared to phase B's (Logs\preuve-soleil.txt).
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 namespace {
     CVar* s_hdQueryThreads = nullptr;
     CVar* s_hdQueryCheck = nullptr;
@@ -2684,9 +2611,7 @@ namespace {
     std::vector<CMapDoodadDef*> s_hdQExpected;    // check: the same from the original walk
     std::vector<CMapDoodadDef*> s_hdQVisited;     // check: every doodad the original walk stamps
     // Claude CPU-D (hdShadowSkipAhead): 1 = the skip test's answer (HdSkipBigRock) read on the workers in phase A when its
-    // caches have it; 0 = asked on the main thread in phase B (before); 2 = 1 with the proof (each answer read ahead
-    // compared with HdSkipBigRock's at its use; Logs\preuve-soleil.txt); 3 = the proof's control (read ahead with the
-    // burial limit and the slope rule forgotten: it must count differences).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     CVar* s_hdSkipAhead = nullptr;
     uint64_t s_hdSkChkUses = 0, s_hdSkChkBad = 0, s_hdSkChkAsked = 0, s_hdSkChkQueries = 0;
     uint64_t s_hdQChkQueries = 0, s_hdQChkDoodads = 0, s_hdQChkListBad = 0, s_hdQChkTqBad = 0, s_hdQChkStampBad = 0, s_hdQChkUses = 0, s_hdQChkUseBad = 0;

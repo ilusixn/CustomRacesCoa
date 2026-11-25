@@ -13,8 +13,9 @@ export const GLOBS = [
   'Tools/*.cpp', 'Tools/*.h', 'Tools/*.mjs', 'Tools/**/*.cpp', 'Tools/**/*.h', 'Tools/**/*.mjs',
 ];
 
-// ThirdParty/ (DXVK, Streamline, patches) stays VERBATIM upstream.
-export const EXCLUDE = /(^|\/)(ThirdParty|vendor)\//;
+// ThirdParty/ (DXVK, Streamline, patches) stays VERBATIM upstream, and so do Mado's Azeroth Remastered sources
+// (docs/2026-11-25-mado-engine.md).
+export const EXCLUDE = /(^|\/)(ThirdParty|vendor)\/|^Engine\/Source\/Gx\/CGxDeviceVulkan\/|^WoW\/Source\/WorldClient\/HD\/|^Engine\/Source\/Model2\/Hd|^Engine\/Source\/Base\/HdCpuF\.h$|^Engine\/Source\/Gx\/GxSeam\./;
 
 export function trackedFiles(cwd = process.cwd()) {
   const args = GLOBS.map(g => `"${g}"`).join(' ');

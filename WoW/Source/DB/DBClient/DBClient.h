@@ -249,16 +249,7 @@ enum STRINGLOOKUP : uint32_t {
     SLOOKUP_INVENTORYICONPATH = 3,
 
     // Unused 0.5.3 definitions; current assignments are unverified.
-    // SLOOKUP_UNUSED = 0,
-    // SLOOKUP_DEFAULTCURSOR = 1,
-    // SLOOKUP_INVENTORYICONBUTTONGEOMETRY = 2,
-    // SLOOKUP_QUESTGIVERINDICATORTEXTURE = 4,
-    // SLOOKUP_QUESTGIVERINDICATORMODEL = 5,
-    // SLOOKUP_QUESTGIVERINDICATORMODELFUTURE = 6,
-    // SLOOKUP_TAXINODEINDICATORMODEL = 7,
-    // SLOOKUP_BINDERINDICATORMODEL = 8,
-    // SLOOKUP_QUESTGIVERINDICATORMODELCOMPLETION = 9,
-    // NUM_STRINGLOOKUPS = 10,
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
 };
 
 extern const char* g_localeNames[NUM_DB_LOCALES];
@@ -500,6 +491,11 @@ extern WowClientDB<ObjectEffectPackageRec> g_objectEffectPackageDB;
 extern WowClientDB<ObjectEffectPackageElemRec> g_objectEffectPackageElemDB;
 extern WowClientDB<SoundFilterRec> g_soundFilterDB;
 extern WowClientDB<SoundFilterElemRec> g_soundFilterElemDB;
+// CoA64: still loaded; the D3D9 packs light from them (Azeroth Remastered reads its own tables).
+extern WowClientDB<LightSkyboxRec> g_lightSkyboxDB;
+extern WowClientDB_RLE<LightIntBandRec> g_lightIntBandDB;
+extern WowClientDB_RLE<LightFloatBandRec> g_lightFloatBandDB;
+extern WowClientDB<LightParamsRec> g_lightParamsDB;
 extern WowClientDB<LightRec> g_lightDB;
 
 int32_t ClientDBGetNumWeaponSubClasses();

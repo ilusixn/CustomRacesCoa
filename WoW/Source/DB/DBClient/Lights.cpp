@@ -6,6 +6,7 @@
 #include "Engine/Source/Tempest/CImVector.h"
 #include "Engine/Source/Tempest/CMath.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
+#include "WoW/Source/DB/Rec/LightIntBandRec.h"
 #include "WoW/Source/DB/Rec/LightParamsRec.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/World.h"
@@ -15,6 +16,32 @@
 // OFFSET: 0x007EAE70
 static void GetBandTimeRange(const int32_t* times, int32_t count, float time, int32_t& index, float& t, int32_t& next) {
     HD::DayNightMath::Range(times,count,time,index,t,next,HD::DayNightSmoothingEnabled());
+}
+
+// VERIFY: ba90e0db manual
+// OFFSET: 0x007EB070
+static CImVector InterpolateIntBand(const LightIntBandRec& rec, float time) {
+    CImVector color;
+
+    if (!rec.m_num) {
+        *reinterpret_cast<uint32_t*>(&color) = 0xFF000000;
+        return color;
+    }
+
+    int32_t index;
+    float t;
+    int32_t next;
+    GetBandTimeRange(rec.m_time, rec.m_num, time, index, t, next);
+
+    const CImVector& from = *reinterpret_cast<const CImVector*>(&rec.m_data[index]);
+    const CImVector& to = *reinterpret_cast<const CImVector*>(&rec.m_data[next]);
+
+    int32_t r = CMath::fint_((to.r - from.r) * t + from.r);
+    int32_t g = CMath::fint_((to.g - from.g) * t + from.g);
+    int32_t b = CMath::fint_((to.b - from.b) * t + from.b);
+
+    *reinterpret_cast<uint32_t*>(&color) = ((((r & 0xFF) | 0xFFFFFF00) << 8 | (g & 0xFF)) << 8) | (b & 0xFF);
+    return color;
 }
 
 // VERIFY: d2967a23 manual

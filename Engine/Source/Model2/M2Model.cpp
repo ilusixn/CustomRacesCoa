@@ -1851,8 +1851,7 @@ void CM2Model::SetSecondaryBoneSequence(uint16_t sequenceIndex, uint16_t boneInd
 // OFFSET: 0x00826E60
 void CM2Model::PickRandomSequenceVariation(uint32_t* variation, uint16_t* sequenceIndex) {
     // CoA: AscItemCollections.cpp:sub_102ccf50 (orig hook 0x826E60) -- after it the DLL remembers the sequence index the
-    // human male model picks (DAT_10be35e4); the override flag that would replay it (DAT_10be35e3) is never set, so
-    // nothing observable happens and nothing is done here.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     *variation = 0;
 
     uint32_t count = 0;
@@ -2098,9 +2097,7 @@ uint32_t CM2Model::FindBoneIndexByKey(uint32_t boneId) {
 
     if (boneId >= data->m_boneIndicesById.m_count || data->m_boneIndicesById[boneId] >= data->m_bones.m_count) {
         // CoA: stock 3.3.5 skeletons carry no key bones above the shoulders / spine / head, so the body sliders that rely on
-        // them fall back to the bone in the same place: root (54), chest (48 = waist or spine), neck (50 = the head's parent),
-        // hips (51 = the spine's parent).
-        // The key-bone lookup of a 3.3.5 skeleton stops around id 26, but the bones themselves carry their key id: look there first.
+        // (full note: docs/2026-11-25-mado-engine-notes.md)
         for (uint32_t i = 0; i < data->m_bones.m_count; i++) {
             if (data->m_bones[i].m_boneId == boneId) {
                 return i;
@@ -3339,12 +3336,8 @@ void CM2Model::RenderBatchShadowMap(int32_t untextured, M2Batch* batch, const CM
 
     uint32_t total = list.m_batches[index].m_count;
 
-    // Claude INST1: a run of several models of one section, drawn by the GPU's instancing (one draw, `now` copies)
-    // instead of the CPU's copies (CM2Shared::SetVertices: vertex copy i is copy 0 with its bone indices + i *
-    // boneCount, index copy i points at vertex copy i). Copy i of the module's .inst twin reads the palette
-    // 3 * boneCount * i rows further: the same registers and the same math as CPU copy i, bit for bit. Only the
-    // 256-row register file bounds a draw (c31 .. c255), not the 16-bit index pool, so a run takes
-    // 75 / boneCount models per draw instead of m_maxInstances.
+    // Claude INST1: a run of one section drawn by GPU instancing; copy i reads the palette 3 * boneCount * i rows on,
+    // as CPU copy i does (docs/2026-11-25-mado-engine-notes.md).
     if (total > 1 && HdShadowInstancing(this, section)) {
         CM2Shared* shared = this->m_shared;
         if (shared->SetIndices() && shared->SetVertices(0)) {
@@ -3419,8 +3412,7 @@ void CM2Model::RenderBatchShadowMap(int32_t untextured, M2Batch* batch, const CM
     gxBatch.m_maxIndex = 0;
 
     // Claude CACHE1d: the camera-independent draw (see HD::ShadowWorld in M2Model.h). The models of this run are
-    // drawn in two groups, each with its own c14..c16: first those drawn origin-relative, then the others exactly
-    // as below (same bone constants, same light matrix as the original draw).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     if (HD::ShadowWorld::g_state.active) {
         auto& sw = HD::ShadowWorld::g_state;
         const bool sectionWorld = HD::ShadowWorld::WorldSection(this, section);
@@ -7620,10 +7612,7 @@ static bool CanCombineBatches(const CModelBatch& a, const CModelBatch& b) {
 }
 
 // HD (Claude) S5, 5 nov 2026: same order, less memory chasing. SModelBatchLessThan reads model -> optGeo/shared ->
-// batches -> skin section for both sides of EVERY comparison (about 2 n log n chases). Here each batch's four sort
-// fields are read once, the same std::sort runs over (fields, batch) records with the same comparison on the
-// fields, and the batches are written back: std::sort's moves depend only on the comparison results, so the
-// batches come out in exactly the same order as before, ties included.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 namespace {
     struct SModelBatchSortKey {
         uint16_t influences;
@@ -7644,10 +7633,7 @@ namespace {
 }
 
 // Claude TRI1 (22 nov 2026): the sun band lists are the same from one frame to the next 95 to 99.7 % of the time
-// (MESB1). Optimize's result depends only on its keys (each batch and the four fields read for it: CanCombineBatches
-// compares exactly those fields), so when every key is the same as the last time this list was optimized, the
-// result is the same too and is copied back instead of sorted again. hdShadowSortMemo 0 = always sorted (original);
-// 2 = proof: sorted anyway and compared with the kept result (Logs\preuve-soleil.txt).
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 int g_hdShadowSortMemo = 1; // hd/lumen/LvClient.cpp
 namespace {
     struct HdSortMemoKey {
@@ -8537,11 +8523,7 @@ void CM2Model::GatherModelBatchesShadowMap(CModelBatchList& untextured, CModelBa
 }
 
 // Claude PARQ2 (17 nov 2026): GatherModelBatchesShadowMap in two halves, for the parallel sun gathers.
-// HdPrepareShadowGather = only what it writes into the models (InitializeLoaded, AnimateSM), behind the same tests, for the
-// model and its attached children, in the same order. HdCollectShadowBatches = the same tests and the batch choice, which
-// only read, and the same Adds in the same order. Prepare then Collect does what GatherModelBatchesShadowMap does: Collect
-// reads what Prepare wrote, and a second Prepare in the same frame writes the same values again (the shadow passes animate
-// nothing in between). Prepare runs on the main thread in the original order; Collect may run on a worker.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 void CM2Model::HdPrepareShadowGather() {
     if (HdIsInvisibleMarker(this->m_shared)) {
         return;
@@ -8636,8 +8618,7 @@ void CM2Model::HdCollectShadowBatches(CModelBatchList& untextured, CModelBatchLi
 }
 
 // Claude voie B (23 nov 2026): see M2Model.h. The same batch choice as HdCollectShadowBatches with the alpha AnimateSM
-// would give (m_baseAlpha * m_fadeAlpha = 1, then the colour and texture weight values, which AnimateSM does not change
-// when their tracks are not animated), and the same section tests as INST1 (HdShadowInstancing) for every batch taken.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 int g_hdGpuFixedReason = 0;   // Claude voie B (diagnostic): which test refused the last model
 
 // Claude voie B (23 nov 2026): see M2Model.h. The static part of HdCollectShadowBatches' batch choice (the alpha test is
@@ -8834,9 +8815,7 @@ bool CM2Model::HdGpuFixedBatches(uint16_t* batches, uint8_t* textured, CTexture*
     const M2CompBone& bone0 = data->m_bones[0];
     if (!bones && (bone0.m_parentIndex != 0xFFFF || ((bone0.m_flags | this->m_bones[0].m_flags) & (0x280 | 0x78)) || this->m_bones[0].m_proceduralTransform)) { g_hdGpuFixedReason = 6; return false; }
     // AnimateSM animates the colour alphas and texture weights under these tests. Claude voie B (23 nov 2026): a moving
-    // track is accepted when the batch choice it feeds (alpha >= 0.55) can never change: the range of every value it can
-    // take (its keys in every sequence, linear in between, 1 where a sequence has none, the blend of two sequences staying
-    // in that range) lies wholly on one side of the threshold, with a margin for the float rounding.
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     auto moving = [this](const M2TrackBase& t) {
         const uint32_t n = t.m_sequenceTimes.m_count;
         return n > 1 || (n == 1 && t.m_sequenceTimes[0].m_count > this->m_uint90);
@@ -9134,8 +9113,7 @@ bool CM2Model::SetSkinParent(CM2Model* parent) {
         const uint16_t ancestor = childBones[i].m_parentIndex;
         if (ancestor != 0xffff && ancestor >= childBones.m_count) return false;
         // Collection skeletons prune intermediate body joints and carry their own unused pivots.
-        // Vertices remain in the body's bind space: copying the body's final skin matrices must
-        // use its pivots and include the omitted joints, rather than re-evaluate the child rig.
+        // (full note: docs/2026-11-25-mado-engine-notes.md)
         if (ancestor != 0xffff) {
             const uint16_t expected = binding.bones[ancestor];
             uint16_t actual = parentBones[binding.bones[i]].m_parentIndex;

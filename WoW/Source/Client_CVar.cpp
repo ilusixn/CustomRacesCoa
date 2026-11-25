@@ -16,6 +16,7 @@
 #include "WoW/Source/WorldClient/DetailDoodad.h"
 #include "WoW/Source/WorldClient/GrassDensity.h"
 #include "WoW/Source/WorldClient/SurfaceCover.h"
+#include "WoW/Source/WorldClient/HD/HdGrassWind.h"
 #include "WoW/Source/WorldClient/LivingWind.h"
 #include "Engine/Source/Os/Input.h"
 #include "Engine/Source/Os/System.h"
@@ -397,10 +398,7 @@ static bool GammaCallback(CVar* var, const char* oldValue, const char* value, vo
 // OFFSET: 0x00401A80
 static bool DesktopGammaCallback(CVar* var, const char* oldValue, const char* value, void* arg) {
     // WoWFix335 windowed-mode-gamma-fix: desktopGamma ignored, original applies the desktop ramp when set
-    // CoA: AscAttachLate.cpp (Extensions.dll patch 0x401A94) -- the DLL's je became jmp: the desktop ramp is never applied; nothing to change.
-    // CoA: AscAttachLate.cpp (Extensions.dll patch 0x401A94) -- the DLL's je became jmp: the desktop ramp is never applied; nothing to change.
-    // CoA: AscInitHooks.cpp:Detour401A80 (orig hook 0x401A80) -- the DLL passes "0" as the value; the value only feeds
-    // the SStrToInt below, whose result nothing uses: nothing to change (Ruling).
+    // (full note: docs/2026-11-25-mado-engine-notes.md)
     SStrToInt(value);
 
     float gamma = s_gammaCvar ? s_gammaCvar->m_floatValue : 1.0f;
@@ -669,6 +667,7 @@ void ClientRegisterConsoleCommands() {
     CDetailDoodad::RegisterCVars();
     GrassDensity::RegisterCVars();
     SurfaceCover::RegisterCVars();
+    HD::GrassWindRegister();  // CoA64: the Living Azeroth options read them before the first grass frame
 
     ConsoleCommandRegister("reloadUI", CCommand_ReloadUI, CATEGORY_GRAPHICS, nullptr);
     ConsoleCommandRegister("perf", CCommand_Perf, CATEGORY_DEBUG, nullptr);

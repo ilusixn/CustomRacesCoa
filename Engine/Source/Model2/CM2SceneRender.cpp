@@ -445,16 +445,12 @@ void CM2SceneRender::SetupMaterial() {
 
 // VERIFY: aeedaf63 manual
 // OFFSET: 0x008203B0
-// Claude PERF2: the model's own extent for the Vulkan device's shadow culling (wxl draw/Reader.cpp reads it into the
-// draw's Cmd, vulkan/pipelines/Record.cpp ModelBound turns it into the draw's exact bounding sphere). -1 / 0: unknown.
 thread_local float g_hdM2DrawReach = -1.0f;
 thread_local uint32_t g_hdM2DrawBones = 0;
 bool g_hdM2ExactBounds = true;   // hdShadowExactBounds (hd/lumen/LvClient.cpp)
 namespace {
 // The farthest of a skin section's vertices from the model's origin, bind pose: |v| over
-// data->m_vertices[skin->m_vertices[j]], j in the section's range (what M2Shared::SetVertices uploads). Cached by
-// section, checked against the model data, the range and the first vertex (a freed section's address reused by
-// another model is measured again). -1 when the range does not fit the arrays.
+// (full note: docs/2026-11-25-mado-engine-notes.md)
 float HdSectionReach(M2Data* data, M2SkinProfile* skin, const M2SkinSection* sec) {
     struct Entry { const void* data; uint32_t start, count, first; float x, y, z, reach; };
     thread_local std::unordered_map<const void*, Entry> cache;
@@ -793,8 +789,7 @@ void CM2SceneRender::DrawBatchDoodad(M2Element* elements, uint32_t* indices) {
             batch.m_count = instances * this->m_curSkinSection->m_indexCount;
             batch.m_maxIndex = static_cast<uint16_t>(instances * this->m_curShared->m_skinData->m_vertices.m_count - 1);
             // Claude INST1-CUBES: the batch's exact extent for the lamp cubes' culling (Record.cpp ExactModelBound), as
-            // DrawBatch gives it: copy n's vertices use bones n * boneCount .. (n + 1) * boneCount - 1, all at the
-            // section's reach from their bone. Without it the bound read the stale c31 rows (none at all, every cube).
+            // (full note: docs/2026-11-25-mado-engine-notes.md)
             g_hdM2DrawReach = !g_hdM2ExactBounds ? -1.0f : HdSectionReach(this->m_curShared ? this->m_curShared->m_data : nullptr, this->m_curShared ? this->m_curShared->m_skinData : nullptr, this->m_curSkinSection);
             g_hdM2DrawBones = g_hdM2DrawReach >= 0.0f ? registers : 0u;
             g_theGxDevicePtr->Draw(&batch, 1);
