@@ -1654,6 +1654,13 @@ float SurfaceCover::LimitCameraDistance(const float pivot[3], const float forwar
     return free;
 }
 
+bool SurfaceCover::MayCover(CMapRenderChunk* rc) {
+    if (!OptionCVars::Bool(s_enabled, true) || !rc->m_chunkBuf || !rc->m_mapChunks[0] || !rc->m_terrainBlendTexture) return false;
+    auto it = s_entries.find(rc);
+    if (it == s_entries.end() || !Fresh(it->second, rc)) return true;
+    return it->second.cover && (it->second.painted || s_fallenDepth > 0.0f || it->second.waitFall);
+}
+
 void SurfaceCover::DrawAfter(CMapRenderChunk* rc) {
     s_terrainFrame = s_frame;
     if (!OptionCVars::Bool(s_enabled, true) || !g_theGxDevicePtr || !rc->m_chunkBuf || !rc->m_mapChunks[0] || !rc->m_terrainBlendTexture) return;

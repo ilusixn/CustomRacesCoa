@@ -3975,7 +3975,8 @@ void CWorldScene::RenderChunksSinglePass() {
                 CMapRenderChunk* next = list.RawNext(renderChunk);
 
                 // Claude B3: the chunk joins a group the GPU draws in one command; otherwise the original
-                if (hdGroups && HD::GpuTerrain::Add(renderChunk, static_cast<int32_t>(layers))) {
+                // CoA64: a chunk with snow cover stays on the original path, where SurfaceCover::DrawAfter runs.
+                if (hdGroups && !SurfaceCover::MayCover(renderChunk) && HD::GpuTerrain::Add(renderChunk, static_cast<int32_t>(layers))) {
                     renderChunk->m_renderChunkLink.Unlink();
                     CMap::s_mapRenderChunkUpdateList.LinkToTail(renderChunk);
                     renderChunk = next;

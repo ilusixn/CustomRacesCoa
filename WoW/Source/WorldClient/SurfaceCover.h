@@ -12,6 +12,8 @@ void RegisterCVars();
 // After CMapRenderChunk::RenderSinglePassVertexPixelShader drew a chunk: its cover on top, with the chunk's terrain
 // constants and samplers still in place.
 void DrawAfter(CMapRenderChunk* chunk);
+// CoA64: whether the chunk may carry cover (unknown counts), so the GPU terrain groups leave it to DrawAfter.
+bool MayCover(CMapRenderChunk* chunk);
 
 // Once per frame (CGWorldFrame::OnWorldUpdate): the near patch follows the player, trenches form and fill in.
 void Update(float elapsedSec);
