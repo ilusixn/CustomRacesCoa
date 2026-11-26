@@ -1454,7 +1454,8 @@ void LightingConstants(bool patch) {
     const bool remastered = Visuals::Current() == Visuals::AzerothRemastered;
     static CVar* s_terrainLight = CVar::Lookup("hdTerrainLight");
     const int32_t mode = s_terrainLight ? s_terrainLight->m_intValue : 1;
-    if (!remastered) {
+    // CoA64: Mado's terrain no longer leaves its c49..c53 for the cover, so under AR they held other draws' rows (no snow).
+    {
         const C3Vector& camera = CWorldScene::s_activeWorldView;
         const float hd[20] = { 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 0, camera.x, camera.y, camera.z, 0 };
         g_theGxDevicePtr->ShaderConstantsSet(GxSh_Vertex, 49, hd, 5);
