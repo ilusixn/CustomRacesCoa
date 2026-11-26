@@ -97,6 +97,9 @@ namespace
         uint32_t begin, end;
     };
 
+    /// A quarter of the pool past its end, at least 4 KiB and at most 256 KiB.
+    size_t ShadowSlack(uint32_t size) { const size_t q = size / 4u; return q < 4096u ? 4096u : q > 262144u ? 262144u : q; }
+
     struct PoolRec
     {
         // The header the draw's resolver reads (usage, the current chunk and its stamp) is one
@@ -253,10 +256,11 @@ namespace
     {
         if (r.usage != gxdev::kPoolUsageDynamic || r.size == 0) return;
         if (r.shadow) return;
-        r.shadow = new (std::nothrow) uint8_t[r.size];
+        // CoA64: slack past the pool, as D3D's locked buffer tolerated writes past the lock (Sethrak's M2 heap corruption).
+        r.shadow = new (std::nothrow) uint8_t[static_cast<size_t>(r.size) + ShadowSlack(r.size)];
         if (r.shadow)
         {
-            std::memset(r.shadow, 0, r.size);
+            std::memset(r.shadow, 0, static_cast<size_t>(r.size) + ShadowSlack(r.size));
             g_stats.shadowBytes += r.size;
         }
     }
@@ -264,6 +268,14 @@ namespace
     void DropShadow(PoolRec& r)
     {
         if (!r.shadow) return;
+        for (size_t i = 0, n = ShadowSlack(r.size); i < n; i += 64)
+        {
+            if (r.shadow[r.size + i])
+            {
+                wxl::ScriptMgr::Log(WXL_LOG_WARN, "vulkan: pools: a %u-byte pool (type %u) was written past its end", r.size, r.target);
+                break;
+            }
+        }
         g_stats.shadowBytes -= r.size;
         delete[] r.shadow;
         r.shadow = nullptr;
