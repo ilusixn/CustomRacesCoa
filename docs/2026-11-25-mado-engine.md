@@ -107,3 +107,6 @@ lamps at c236..c246 (colours 236..239, positions 240..243, attenuation 244..246)
 fills the lamp rows; on Mado's wxl backend those rows hold bone palettes (75-bone models reach c255) or other
 draws' rows, which tinted models and trees in one camera-dependent colour. In Mado mode the translator now reads
 these rows as neutral literals (no extra lamp, no shadow term from them).
+
+2026-11-26: c224..c235 are ShadowCache's shadow matrices, written every frame, so they are read again; only the four
+lamps (c236..c246) stay neutral. Neutral texcoord rows had turned elf eye glow into flat squares.

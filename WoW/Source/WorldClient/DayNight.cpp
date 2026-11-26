@@ -304,7 +304,9 @@ const LightParamsRec* DayNight::GetLightParams(const LightRec* light, int32_t pa
         if (!light || param < 0 || param >= 8) return nullptr;
         const LightParamsRec* metadata = HD::ArLight::Params(light->m_lightParamsID[param]); // AR1: was g_lightParamsDB
         if (!metadata && param != 0) metadata = HD::ArLight::Params(light->m_lightParamsID[0]);
-        return HD::ForeverLightParams(light, param, metadata);
+        const LightParamsRec* ar = HD::ForeverLightParams(light, param, metadata);
+        // CoA64: the realm's skybox override (SMSG 0x650) picks CoA's retail skies, which no AR light names.
+        return reinterpret_cast<const LightParamsRec*>(CoA::Graphics::LightParams(reinterpret_cast<uint32_t*>(const_cast<LightParamsRec*>(ar))));
     }
 
     const LightParamsRec* params = HD::ForeverLightParams(light, param, g_lightParamsDB.GetRecord(light->m_lightParamsID[param]));  // HD: hdForever
