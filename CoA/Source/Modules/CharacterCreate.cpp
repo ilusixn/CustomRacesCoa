@@ -274,8 +274,10 @@ namespace {
         bool ok = false;
 
         if (cls <= 0x20) {
-            if (cls == 10 && !CoAGate() && !WCRGate()) {
-                ok = true;
+            // CoA64: no Hero button; CoA Custom's glue turns both class rows on, so a realm without the gates showed it
+            // among the classic classes, and the server cannot make one.
+            if (cls == 10) {
+                ok = false;
             } else if (cls >= 12 && cls <= 32) {
                 ok = CoAAllowed();
             } else if (cls >= 1 && cls <= 11 && cls != 6 && cls != 10) {

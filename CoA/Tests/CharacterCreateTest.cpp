@@ -240,7 +240,7 @@ COA_TEST(CharCreate_GatesFromRealmInfo) {
     Realm(hero);
     CHECK(CoATest::Call(L, "C_CharacterCreate", "CanCreateCoA") == std::vector<std::string>{ "false" });
     CHECK(CoATest::Call(L, "C_CharacterCreate", "CanCreateHero") == std::vector<std::string>{ "true" });
-    CHECK(CoATest::Call(L, "C_CharacterCreate", "CanCreateClass", { "n:10" }) == std::vector<std::string>{ "true" });
+    CHECK(CoATest::Call(L, "C_CharacterCreate", "CanCreateClass", { "n:10" }) == std::vector<std::string>{ "false" });
     CHECK(CoATest::Call(L, "C_CharacterCreate", "CanCreateClass", { "n:12" }) == std::vector<std::string>{ "false" });
     const uint8_t coa[8] = { 1, 0, 0, 0, 0, 0, 1, 0 };
     Realm(coa);
