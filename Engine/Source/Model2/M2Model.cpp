@@ -7837,7 +7837,8 @@ int32_t CM2Model::InitializeLoaded() {
     }
 
     if (skin->m_skinSections.m_count) {
-        CM2Model* source = this->m_model30;
+        // CoA64: a source built from another file has other counts; copying from it read past its arrays (Sethrak crash).
+        CM2Model* source = this->m_model30 && this->m_model30->m_shared == this->m_shared ? this->m_model30 : nullptr;
         this->m_skinSections = reinterpret_cast<uint32_t*>(cursor);
         cursor += skin->m_skinSections.m_count * sizeof(uint32_t);
 
@@ -7864,7 +7865,8 @@ int32_t CM2Model::InitializeLoaded() {
         cursor += data->m_textures.m_count * sizeof(CTexture*);
 
         for (uint32_t i = 0; i < data->m_textures.m_count; i++) {
-            CTexture* texture = this->m_model30 ? this->m_model30->m_textures[i] : this->m_shared->m_textures[i];
+            const bool sameFile = this->m_model30 && this->m_model30->m_shared == this->m_shared;
+            CTexture* texture = sameFile ? this->m_model30->m_textures[i] : this->m_shared->m_textures[i];
             this->m_textures[i] = texture ? reinterpret_cast<CTexture*>(HandleDuplicate(reinterpret_cast<HOBJECT>(texture))) : nullptr;
         }
     }
@@ -8211,7 +8213,7 @@ int32_t CM2Model::InitializeLoaded() {
             emitter->m_params.m_headCellTrack = &particleData->m_headCellTrack;
             emitter->m_params.m_tailCellTrack = &particleData->m_tailCellTrack;
 
-            CM2Model* source = this->m_model30;
+            CM2Model* source = this->m_model30 && this->m_model30->m_shared == this->m_shared ? this->m_model30 : nullptr;
 
             if (source && (source->m_particleEmitters[i]->m_flags & 0x10)) {
                 CImVector color0;

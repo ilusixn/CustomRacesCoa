@@ -7,7 +7,9 @@
 
 namespace {
     LONG CALLBACK Trace(EXCEPTION_POINTERS* info) {
-        if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
+        // CoA64: every fatal-class code (stack overflow, fail-fast, heap corruption too), not only access violations.
+        const DWORD code = info->ExceptionRecord->ExceptionCode;
+        if (code < 0xC0000000u || code == 0xE06D7363u) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
@@ -16,12 +18,12 @@ namespace {
         const std::uintptr_t size = nt->OptionalHeader.SizeOfImage;
         FILE* file = nullptr;
 
-        if (fopen_s(&file, "Logs\last_av.txt", "w") || !file) {
+        if (fopen_s(&file, "Logs\\last_av.txt", "w") || !file) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
         const auto rip = static_cast<std::uintptr_t>(info->ContextRecord->Rip);
-        fprintf(file, "AV at rva 0x%llx (rip %p) reading/writing %p (type %llu); base %p\n", static_cast<unsigned long long>(rip - base),
+        fprintf(file, "code 0x%08lX at rva 0x%llx (rip %p) reading/writing %p (type %llu); base %p\n", code, static_cast<unsigned long long>(rip - base),
             reinterpret_cast<void*>(rip), reinterpret_cast<void*>(info->ExceptionRecord->ExceptionInformation[1]),
             static_cast<unsigned long long>(info->ExceptionRecord->ExceptionInformation[0]), reinterpret_cast<void*>(base));
         const auto* sp = reinterpret_cast<const std::uintptr_t*>(info->ContextRecord->Rsp);
