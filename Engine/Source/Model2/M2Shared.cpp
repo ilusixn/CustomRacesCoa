@@ -61,6 +61,22 @@ static uint8_t* s_sequenceData;
 // STATIC: 0x00D4125C
 static uint32_t s_sequenceSize;
 
+// CoA64: end of the loaded .anim buffer; a sequence array reaching past it is dropped rather than read.
+static uint8_t* s_sequenceEnd;
+
+template <class T>
+static bool SequenceArrayFits(const M2Array<T>& array) {
+    const size_t avail = s_sequenceData && s_sequenceData < s_sequenceEnd ? size_t(s_sequenceEnd - s_sequenceData) : 0;
+    return uint64_t(array.m_offset) + uint64_t(array.m_count) * sizeof(T) <= avail;
+}
+
+template <class T>
+static void DropSequenceArray(M2Array<T>& array) {
+    array.m_count = 0;
+    array.m_offset = 0;
+    array.Relocate(s_sequenceData);
+}
+
 #if defined(WOWDECOMP_RETAIL_ASSETS)
 static uint8_t* s_sequenceBoneData;
 static uint8_t* s_sequenceAttachmentData;
@@ -215,7 +231,11 @@ int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2TrackBase& tr
             return 0;
         }
     } else if (s_sequenceIndex < track.m_sequenceTimes.m_count) {
-        track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
+        if (SequenceArrayFits(track.m_sequenceTimes[s_sequenceIndex])) {
+            track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
+        } else {
+            DropSequenceArray(track.m_sequenceTimes[s_sequenceIndex]);
+        }
     }
 
     return 1;
@@ -249,12 +269,20 @@ int32_t M2Init(uint8_t* base, uint32_t size, const M2Data& data, M2Track<T>& tra
             return 0;
         }
     } else {
-        if (s_sequenceIndex < track.m_sequenceTimes.m_count) {
-            track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
+        const bool hasTimes = s_sequenceIndex < track.m_sequenceTimes.m_count;
+        const bool hasKeys = s_sequenceIndex < track.m_sequenceKeys.m_count;
+        // CoA64: times and keys are read together, so one array out of the file drops both (2.0.4 Mechagnome emotes).
+        const bool fits = (!hasTimes || SequenceArrayFits(track.m_sequenceTimes[s_sequenceIndex])) &&
+                          (!hasKeys || SequenceArrayFits(track.m_sequenceKeys[s_sequenceIndex]));
+
+        if (hasTimes) {
+            if (fits) track.m_sequenceTimes[s_sequenceIndex].Relocate(s_sequenceData);
+            else DropSequenceArray(track.m_sequenceTimes[s_sequenceIndex]);
         }
 
-        if (s_sequenceIndex < track.m_sequenceKeys.m_count) {
-            track.m_sequenceKeys[s_sequenceIndex].Relocate(s_sequenceData);
+        if (hasKeys) {
+            if (fits) track.m_sequenceKeys[s_sequenceIndex].Relocate(s_sequenceData);
+            else DropSequenceArray(track.m_sequenceKeys[s_sequenceIndex]);
         }
     }
 
@@ -1701,6 +1729,7 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, uint
     s_sequenceIndex = sequenceIndex;
     s_sequenceData = buffer;
     s_sequenceSize = size;
+    s_sequenceEnd = buffer + size;
 #if defined(WOWDECOMP_RETAIL_ASSETS)
     if (retail && layout.chunked) {
         if (layout.model.present) s_sequenceData = buffer + layout.model.offset;
@@ -1715,6 +1744,7 @@ int32_t CM2Shared::FinishLoadingLowPrioritySequence(uint32_t sequenceIndex, uint
     s_sequenceIndex = 0xFFFFFFFF;
     s_sequenceData = nullptr;
     s_sequenceSize = 0;
+    s_sequenceEnd = nullptr;
 #if defined(WOWDECOMP_RETAIL_ASSETS)
     s_sequenceBoneData = nullptr;
     s_sequenceAttachmentData = nullptr;

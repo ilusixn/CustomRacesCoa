@@ -1239,9 +1239,22 @@ void RetailRaceDuplicateCollections(CM2Model* source, CM2Model* target) {
     }
 }
 
+// CoA Custom 2.0.4: legacy races past 31 have no bit in HelmetGeosetVisData, so they borrow their body family's.
+static uint32_t LegacyHelmetMaskRace(uint32_t race) {
+    switch (race) {
+        case 48: return 3; // Dark Iron Dwarf -> Dwarf
+        case 51: return 7; // Undead Gnome -> Gnome
+        case 52: return 2; // Orc (alt) -> Orc
+        case 57: return 9; // Alpha Goblin -> Goblin
+        case 66: return 6; // Highmountain Tauren -> Tauren
+        case 67: return 7; // Mechagnome -> Gnome
+        default: return race;
+    }
+}
+
 uint32_t RetailRaceHelmetMask(uint32_t race) {
     const uint32_t retail = RetailRaceId(race);
-    const uint32_t donor = retail ? Retail::HelmetMaskRace(retail) : race;
+    const uint32_t donor = retail ? Retail::HelmetMaskRace(retail) : LegacyHelmetMaskRace(race);
     return donor && donor < 32 ? uint32_t{1} << donor : 0;
 }
 
