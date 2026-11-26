@@ -919,6 +919,22 @@ void STORMAPI SErrReportNamedResourceLeak(const char* handlename, const char* re
 }
 
 // OFFSET: 0x00772760
+// CoA64: " (module.exe+0x1234)" after an address.
+static void AppendModuleOffset(char* out, size_t size, void* address) {
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(address), &module) && module) {
+        GetModuleFileNameA(module, name, sizeof(name));
+    }
+    const char* base = strrchr(name, '\\');
+    char text[MAX_PATH + 48];
+    SStrPrintf(text, sizeof(text), "%p (%s+0x%llX)", address, base ? base + 1 : name,
+               static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) - reinterpret_cast<uintptr_t>(module)));
+    SStrPack(out, " ", static_cast<uint32_t>(size));
+    SStrPack(out, text, static_cast<uint32_t>(size));
+}
+
 static LONG WINAPI ExceptionFilterWin32(EXCEPTION_POINTERS* exceptionpointers) {
     EXCEPTION_RECORD* record = exceptionpointers->ExceptionRecord;
 
@@ -931,8 +947,8 @@ static LONG WINAPI ExceptionFilterWin32(EXCEPTION_POINTERS* exceptionpointers) {
     InternalLeaveCriticalSection(&s_exceptioncritsect);
 
     char exceptionname[40];
-    char buffer[120];
-    char message[256];
+    char buffer[200];
+    char message[1400];
     exceptionname[0] = 0;
     buffer[0] = 0;
     message[0] = 0;
@@ -945,6 +961,17 @@ static LONG WINAPI ExceptionFilterWin32(EXCEPTION_POINTERS* exceptionpointers) {
             char format[256];
             SStrCopy(format, GetErrorString(SERR_STR_ACCESS_VIOLATION), sizeof(format));
             SStrPrintf(message, sizeof(message), format, record->ExceptionAddress, reinterpret_cast<void*>(record->ExceptionInformation[1]), GetErrorString(record->ExceptionInformation[0] ? SERR_STR_WRITTEN : SERR_STR_READ));
+        }
+
+        // CoA64: module+offset of the fault and the stack, so a report maps onto the build's PDB despite ASLR.
+        AppendModuleOffset(buffer, sizeof(buffer), record->ExceptionAddress);
+        void* frames[24];
+        const USHORT count = RtlCaptureStackBackTrace(0, 24, frames, nullptr);
+        SStrPack(message, "\nStack:", sizeof(message));
+        for (USHORT i = 0; i < count; i++) {
+            char frame[96] = "\n  ";
+            AppendModuleOffset(frame, sizeof(frame), frames[i]);
+            SStrPack(message, frame, sizeof(message));
         }
 
         SErrDisplayError(STORM_ERROR_FATAL, buffer, SLOG_EXCEPTION, message, 0, 1, 0x11111111);
