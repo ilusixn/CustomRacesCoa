@@ -1332,7 +1332,7 @@ void HD::WaterAfterDraw() {
 bool HD::WaterWantsDepth() {
     RegisterCVars();
     HD::WaterPlanarReset(); // HD: hdWaterPlanar's cvars exist from the first frame
-    return true;
+    return Visuals::Current() == Visuals::AzerothRemastered;
 }
 
 void HD::WaterReleaseDeviceResources() {

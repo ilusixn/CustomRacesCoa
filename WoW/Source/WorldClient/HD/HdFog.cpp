@@ -559,7 +559,13 @@ void HD::FogBeginWorld() {
     RegisterCVars();
     s_active = false;
     s_postValid = false;
-    // AR1: D3D9 has no Lumenveil fog, so our fog is always on there (no hdFog 0 = the original fog)
+    // Outside Azeroth Remastered the world keeps the game's depth buffer: Lumenveil and LuxVelum read it for their fog
+    if (Visuals::Current() != Visuals::AzerothRemastered && !HD::BloomWantsDepth() && !HD::GIWantsDepth() &&
+        !HD::ContactShadowWantsDepth()) {
+        if (s_depthTex) ReleaseTargets();
+        SetInfo("off: the For Ever fog belongs to Azeroth Remastered");
+        return;
+    }
 
     IDirect3DDevice9* device = Device();
     if (!device) {
