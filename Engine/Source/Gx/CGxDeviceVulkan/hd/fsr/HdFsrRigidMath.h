@@ -58,7 +58,7 @@ enum class HistoryResult { Valid, First, Full, Conflict, Singular, Shared };
 template<uint32_t Count=32768,uint32_t Probes=64>class History {
  static_assert(Count&&!(Count&(Count-1)),"power-of-two capacity");
  struct Entry{uint64_t owner=0,part=0,frame=0,drawn=0;Matrix current,previous;uint8_t state=0;bool valid=false,poisoned=false;};
- Entry entries_[Count]{};uint32_t sweep_=0;
+ Entry entries_[Count];uint32_t sweep_=0;
 public:
  void Clear(){for(auto&e:entries_)e=Entry{};sweep_=0;}
  void Sweep(uint64_t frame){for(uint32_t n=0;n<128&&n<Count;++n){auto&e=entries_[sweep_++&(Count-1)];if(e.state==1&&frame>e.frame&&frame-e.frame>8)e.state=2;}}
