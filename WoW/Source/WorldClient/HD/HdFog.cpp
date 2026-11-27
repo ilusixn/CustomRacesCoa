@@ -16,6 +16,7 @@
 #include "WoW/Source/WorldClient/HD/HdGrade.h"
 #include "WoW/Source/WorldClient/HD/HdForever.h"
 #include "WoW/Source/Ui/Visuals.h"
+#include "CoA/Source/Runtime/Lumenveil.h"
 #include "WoW/Source/WorldClient/HD/HdWater.h" // HD: hdWater needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdGI.h" // HD: hdGI needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h" // HD: hdContactShadow needs the world depth too
@@ -229,6 +230,7 @@ float4 main(float2 vpos : VPOS) : COLOR0 {
     bool s_swappedDepth = false;        // client's m_defDepthSurface points to our texture
     bool s_swappedDepthStencil = false; // client's m_defDepthStencilSurface points to our texture
     IDirect3DSurface9* s_worldColor = nullptr; // the world's colour target (pointer compare only, no reference)
+    IDirect3DSurface9* s_lvWorldColor = nullptr; // the same while Lumenveil, not our fog, owns the world's depth
     char s_lastInfo[260] = "";
     HD::FogPostFrame s_post = {};  // HD: for HdBloom (sun rays)
     bool s_postValid = false;
@@ -284,6 +286,11 @@ float4 main(float2 vpos : VPOS) : COLOR0 {
             }
         }
         if (swap) return s_depthSurf;
+        // A shadow pass hands the world target back with its own depth: the world must draw into Lumenveil's
+        if (s_lvWorldColor && color == s_lvWorldColor) {
+            IDirect3DSurface9* lumen = CoA::Lumenveil::DepthSurface();
+            if (lumen && depth != lumen) return lumen;
+        }
         return depth;
     }
 
@@ -560,10 +567,17 @@ void HD::FogBeginWorld() {
     s_active = false;
     s_postValid = false;
     // Outside Azeroth Remastered the world keeps the game's depth buffer: Lumenveil and LuxVelum read it for their fog
+    s_lvWorldColor = nullptr;
     if (Visuals::Current() != Visuals::AzerothRemastered && !HD::BloomWantsDepth() && !HD::GIWantsDepth() &&
         !HD::ContactShadowWantsDepth()) {
         if (s_depthTex) ReleaseTargets();
         SetInfo("off: the For Ever fog belongs to Azeroth Remastered");
+        IDirect3DDevice9* lvDevice = Device();
+        IDirect3DSurface9* lvColor = nullptr;
+        if (lvDevice && CoA::Lumenveil::DepthSurface() && SUCCEEDED(lvDevice->GetRenderTarget(0, &lvColor)) && lvColor) {
+            s_lvWorldColor = lvColor;
+            lvColor->Release();
+        }
         return;
     }
 
@@ -642,6 +656,7 @@ void HD::FogBeginWorld() {
 }
 
 void HD::FogEndWorld() {
+    s_lvWorldColor = nullptr;
     if (!s_active) return;
 
     IDirect3DDevice9* device = Device();
