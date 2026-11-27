@@ -1,0 +1,35 @@
+# Builds AFK64.exe on GitHub's Windows machines, for days when the home PC is out of reach.
+# The exe and its map file come out as the run's artifact "AFK64" (Actions tab, the run, Artifacts).
+name: Build AFK64.exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: cmd
+        run: cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DWOWDECOMP_BUILD_DXVK=OFF -S . -B out\build\x64-Release
+
+      - name: Build
+        shell: cmd
+        run: cmake --build out\build\x64-Release --target Wow XvidDecoder
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AFK64
+          path: |
+            bin/Win/AFK64.exe
+            bin/Win/AFK64.map
+          if-no-files-found: error
