@@ -1181,8 +1181,8 @@ void CShadowQuery::Update() {
     int32_t useCullFrustum = CWorldScene::frustumPortalView.m_maxViewDepth >= 0.0f || CWorldScene::s_hasPendingExteriorGroups;
     ++(useCullFrustum ? HDShadowDiag::cullOn : HDShadowDiag::cullOff); // HD diagnostic (temporary)
     if (CWorldScene::s_viewerMapObjDef) ++HDShadowDiag::inWmo;
-    // AR: real sun height on Vulkan (Azeroth Remastered); the other visuals keep the original 5x steeper shadows.
-    float z = direction.z * (HD::VulkanDevice() ? 1.0f : 5.0f);
+    // Real sun height everywhere, as before Mado's engine: the real-sun cache below assumes it (5x steeper broke it).
+    float z = direction.z;
 
     if (z < -1.2f) {
         z = -1.2f;
