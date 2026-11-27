@@ -1296,7 +1296,7 @@ void DayNight::SetPlanets() {
     float cosPhi = CMath::cos_(phi);
     float x = cosPhi * sinTheta;
     float y = sinTheta * sinPhi;
-    { // AR1: the sun always sits where the world light comes from (the original sun path is gone)
+    if (Visuals::Current() == Visuals::AzerothRemastered) { // AR1: the sun sits where the world light comes from (other visuals: the game's path)
         const float w=HD::DayNightSmoothingEnabled()?HD::DayNightBlendWeight():((info.m_dayProgression>=.2013889f&&info.m_dayProgression<=.9236111f)?1.f:0.f);
         const auto dir=HD::DayNightMath::Blend({x,y,cosTheta},{-info.m_light1.m_dir.x,-info.m_light1.m_dir.y,-info.m_light1.m_dir.z},w);
         x=float(dir.x);y=float(dir.y);cosTheta=float(dir.z);
