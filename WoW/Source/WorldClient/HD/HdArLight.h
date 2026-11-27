@@ -23,6 +23,9 @@ namespace HD::ArLight {
     const LightIntBandRec* IntBand(int32_t paramsId, int32_t band);     // band 0..17
     const LightFloatBandRec* FloatBand(int32_t paramsId, int32_t band); // band 0..5
     const LightSkyboxRec* Skybox(int32_t id);
+    // hdCoaSkies: the client's own skyboxes under Azeroth Remastered (its LightParams row of the same id names them).
+    bool CoaSkies();
+    int32_t SkyboxIdFor(int32_t paramsId, int32_t arSkyboxId);
     // Fills the three client tables from our rows (same order, ids and strings as the .dbc they replace).
     void LoadWorldTables(WowClientDB<LightRec>& lights, WowClientDB<LiquidTypeRec>& liquidTypes,
                          WowClientDB<LiquidMaterialRec>& liquidMaterials);

@@ -387,7 +387,7 @@ void DayNight::LoadLightingBands(float time, CurrentLight* light, const LightPar
     light->m_waterDeepAlpha = params->m_waterDeepAlpha;
     light->m_oceanShallowAlpha = params->m_oceanShallowAlpha;
     light->m_oceanDeepAlpha = params->m_oceanDeepAlpha;
-    light->m_skyboxes[0].m_id = params->m_lightSkyboxID;
+    light->m_skyboxes[0].m_id = HD::ArLight::SkyboxIdFor(HD::RealLightParamsId(params), params->m_lightSkyboxID);
     light->m_skyboxes[0].m_weight = 1.0f;
     light->m_cloudTypeId = params->m_cloudTypeID;
     light->m_cloudWeight = 1.0f;

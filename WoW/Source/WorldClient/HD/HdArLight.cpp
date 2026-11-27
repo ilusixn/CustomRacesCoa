@@ -234,8 +234,29 @@ const LightFloatBandRec* HD::ArLight::FloatBand(int32_t paramsId, int32_t band) 
     return it == s_float.end() ? nullptr : &it->second;
 }
 
+namespace {
+    CVar* s_coaSkies = nullptr;
+}
+
+bool HD::ArLight::CoaSkies() {
+    if (!s_coaSkies) {
+        s_coaSkies = CVar::Register("hdCoaSkies", "Azeroth Remastered: 1 = the client's own skyboxes (CoA's retail skies, as Lumenveil and LuxVelum show), 0 = Azeroth Remastered's", 1, "1", nullptr, CATEGORY_GRAPHICS, false, nullptr, false);
+    }
+    return s_coaSkies && s_coaSkies->m_intValue != 0;
+}
+
+int32_t HD::ArLight::SkyboxIdFor(int32_t paramsId, int32_t arSkyboxId) {
+    if (!s_worldTables || !CoaSkies()) return arSkyboxId;
+    const LightParamsRec* own = g_lightParamsDB.GetRecord(paramsId);
+    return own ? own->m_lightSkyboxID : arSkyboxId;
+}
+
 const LightSkyboxRec* HD::ArLight::Skybox(int32_t id) {
     if (!s_worldTables) return g_lightSkyboxDB.GetRecord(id);
+    // the client's skybox table first: skybox ids from SkyboxIdFor and CoA's realm overrides name its rows
+    if (CoaSkies()) {
+        if (const LightSkyboxRec* own = g_lightSkyboxDB.GetRecord(id)) return own;
+    }
     Publish();
     auto it = s_skyboxes.find(id);
     return it == s_skyboxes.end() ? nullptr : &it->second->rec;
