@@ -19,10 +19,14 @@ target_include_directories(XvidDecoder
         ${CMAKE_SOURCE_DIR}/ThirdParty/xvidcore/include
 )
 
-target_link_libraries(XvidDecoder
-    PRIVATE
-        ${CMAKE_SOURCE_DIR}/ThirdParty/xvidcore/lib/x64/libxvidcore.lib
-)
+# CoA64: the prebuilt xvidcore is not in the repo; without it (GitHub's build) a stub links, decoding nothing.
+set(XVIDCORE_LIB ${CMAKE_SOURCE_DIR}/ThirdParty/xvidcore/lib/x64/libxvidcore.lib)
+if (EXISTS ${XVIDCORE_LIB})
+    target_link_libraries(XvidDecoder PRIVATE ${XVIDCORE_LIB})
+else ()
+    message(WARNING "XvidDecoder: ${XVIDCORE_LIB} is missing; XvidDecoder.dll is a stub that plays no videos")
+    target_sources(XvidDecoder PRIVATE XvidStub.c)
+endif ()
 
 target_compile_options(XvidDecoder
     PRIVATE
