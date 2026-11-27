@@ -8,6 +8,7 @@
 #include "WoW/Source/DB/Rec/LiquidTypeRec.h"
 #include "WoW/Source/DB/Rec/LiquidMaterialRec.h"
 #include "Engine/Source/ConsoleBase/ConsoleVar.h"
+#include "WoW/Source/DB/DBClient/DBClient.h"
 #include "Engine/Source/ConsoleBase/Types.h"
 #include <cstdio>
 #include <cstdlib>
@@ -199,25 +200,42 @@ namespace {
     const char* S(const Token& t, const char* strings) { return &strings[t.word]; }
 }
 
+// CoA64: without AR's Light table (the other visual packs) the lookups answer from the client's .dbc, which its
+// Light rows name; AR's params under a .dbc Light gave Lumenveil fog distances of a few yards (a white screen).
+static bool s_worldTables = false;
+
+// The RLE tables copy a row out; a small ring keeps a few answers alive at once, as the callers hold several.
+template <class T, class DB>
+static const T* RleRow(const DB& db, int32_t id) {
+    static thread_local T ring[8];
+    static thread_local uint32_t next = 0;
+    T& slot = ring[next++ & 7u];
+    return db.GetRecord(id, &slot) ? &slot : nullptr;
+}
+
 const LightParamsRec* HD::ArLight::Params(int32_t id) {
+    if (!s_worldTables) return g_lightParamsDB.GetRecord(id);
     Publish();
     auto it = s_params.find(id);
     return it == s_params.end() ? nullptr : &it->second;
 }
 
 const LightIntBandRec* HD::ArLight::IntBand(int32_t paramsId, int32_t band) {
+    if (!s_worldTables) return RleRow<LightIntBandRec>(g_lightIntBandDB, band + 18 * paramsId - 17);
     Publish();
     auto it = s_int.find(Key(paramsId, band));
     return it == s_int.end() ? nullptr : &it->second;
 }
 
 const LightFloatBandRec* HD::ArLight::FloatBand(int32_t paramsId, int32_t band) {
+    if (!s_worldTables) return RleRow<LightFloatBandRec>(g_lightFloatBandDB, band + 6 * paramsId - 5);
     Publish();
     auto it = s_float.find(Key(paramsId, band));
     return it == s_float.end() ? nullptr : &it->second;
 }
 
 const LightSkyboxRec* HD::ArLight::Skybox(int32_t id) {
+    if (!s_worldTables) return g_lightSkyboxDB.GetRecord(id);
     Publish();
     auto it = s_skyboxes.find(id);
     return it == s_skyboxes.end() ? nullptr : &it->second->rec;
@@ -225,6 +243,7 @@ const LightSkyboxRec* HD::ArLight::Skybox(int32_t id) {
 
 void HD::ArLight::LoadWorldTables(WowClientDB<LightRec>& lights, WowClientDB<LiquidTypeRec>& liquidTypes,
                                   WowClientDB<LiquidMaterialRec>& liquidMaterials) {
+    s_worldTables = true;
     Fill(lights, "Light", [](LightRec& r, const Token* t, const char*) {
         r.m_id = I(t[0]); r.m_continentID = I(t[1]);
         for (int32_t i = 0; i < 3; i++) r.m_gameCoords[i] = F(t[2 + i]);

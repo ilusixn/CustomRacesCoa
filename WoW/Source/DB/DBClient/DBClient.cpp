@@ -1147,9 +1147,10 @@ void ClientDBInitialize() {
     // CoA: AscLargeAlloc.cpp:Hook6348B0 (orig hook 0x6348B0) -- the DLL's detour on this load thunk looks each table up
     // in a list nothing fills and reports past a counter nothing raises: it only calls through, nothing to port (Ruling).
     StaticDBLoadAll(&WowClientDB_Base::Load);
-    // AR1: Light, LiquidType and LiquidMaterial from forever_data\ar_world_light.txt on Vulkan, whatever the pack.
-    // CoA64: the Vulkan light lookups read AR's params, so a .dbc Light there named the wrong rows (fog on the whole screen).
-    FILE* arTables = HD::VulkanDevice() ? fopen("forever_data\\ar_world_light.txt", "rb") : nullptr;
+    // AR1: Light, LiquidType and LiquidMaterial from forever_data\ar_world_light.txt under Azeroth Remastered on Vulkan.
+    // CoA64: the other packs keep the client's .dbc throughout; HD::ArLight answers from it then.
+    FILE* arTables = HD::VulkanDevice() && Visuals::Current() == Visuals::AzerothRemastered
+        ? fopen("forever_data\\ar_world_light.txt", "rb") : nullptr;
     if (arTables) {
         fclose(arTables);
         HD::ArLight::LoadWorldTables(g_lightDB, g_liquidTypeDB, g_liquidMaterialDB);
