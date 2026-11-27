@@ -24,7 +24,7 @@ jobs:
 
       - name: Build
         shell: cmd
-        run: cmake --build out\build\x64-Release --target Wow
+        run: cmake --build out\build\x64-Release --target Wow -- -j 2
 
       - uses: actions/upload-artifact@v4
         with:
