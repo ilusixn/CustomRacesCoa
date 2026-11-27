@@ -10,6 +10,7 @@
 #include "WoW/Source/WorldClient/World.h"
 #include "WoW/Source/WorldClient/WorldParam.h"
 #include "WoW/Source/WorldClient/MapChunk.h"
+#include "WoW/Source/Ui/Visuals.h"
 namespace HD::CataViewDistance {
 namespace {
 bool initialized=false,enabled=false,applying=false;uint32_t preset=4;float customFar=0;
@@ -57,7 +58,8 @@ void Initialize(){
  if(!enabled&&objLevel)Rescale(); // Claude LV11: a saved hdObjDist counts from the start
 }
 void Shutdown(){if(!initialized)return;enabled=false;objLevel=litLevel=0;Apply();initialized=false;toggle=quality=info=farOverride=objDist=litObjDist=nullptr;previousInfo[0]=0;}
-bool Enabled(){return initialized&&enabled;}
+// Azeroth Remastered only: with Lumenveil its horizon pass drew the world into another depth buffer (fog everywhere)
+bool Enabled(){return initialized&&enabled&&CoA::Visuals::Current()==CoA::Visuals::AzerothRemastered;}
 float ResolveFarClip(float requested,int32_t mapId,uint64_t memoryBytes,bool mapKnown,bool restricted,float nativeMaximum){
  if(!Enabled())return requested;
  float result=customFar>0?ClampFar(customFar,memoryBytes,restricted,ExtendedFar):ClampFar(Profiles[preset].farClip,memoryBytes,restricted);
