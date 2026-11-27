@@ -1,5 +1,6 @@
 #include "WoW/Source/WorldClient/HD/HdWater.h"
 #include "WoW/Source/WorldClient/HD/HdWaterPlanar.h" // HD: hdWaterPlanar
+#include "WoW/Source/Ui/Visuals.h"
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -1160,6 +1161,8 @@ void HD::WaterBeginLiquidPass(bool cameraInLiquid) {
     s_passActive = false;
     s_drawsPbr = 0;
     s_drawsKept = 0;
+    // For Ever's water is Azeroth Remastered's look: the other visuals keep the game's own water
+    if (Visuals::Current() != Visuals::AzerothRemastered) { SetInfo("off: For Ever water belongs to Azeroth Remastered"); return; }
     StartCompile(); // AR1: always our water (no hdWater: the Blizzard / 3.3.5 modes are gone)
     int32_t state = s_state.load();
     if (state == StateFailed) { SetInfo(s_threadInfo); return; }

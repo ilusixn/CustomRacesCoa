@@ -15,6 +15,7 @@
 #include "Engine/Source/Gx/Types.h"
 #include "WoW/Source/WorldClient/DayNight__DNInfo.h"
 #include "WoW/Source/WorldClient/HD/HdForever.h"
+#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/DB/Rec/LightRec.h"
 
 namespace {
@@ -296,6 +297,12 @@ float4 main(float2 vpos : VPOS) : COLOR0 {
 
 void HD::GradeWorld() {
     RegisterCVars(); // AR1: grading always on (no hdGrade / hdGradeDebug)
+    // For Ever's grading is Azeroth Remastered's look: Lumenveil, LuxVelum and plain graphics keep their own colours
+    if (Visuals::Current() != Visuals::AzerothRemastered) {
+        ReleaseScene();
+        SetInfo("off: For Ever grading belongs to Azeroth Remastered");
+        return;
+    }
 
     IDirect3DDevice9* device = Device();
     if (!device) {

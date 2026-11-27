@@ -15,6 +15,7 @@
 #include "WoW/Source/WorldClient/HD/HdBloom.h"
 #include "WoW/Source/WorldClient/HD/HdGrade.h"
 #include "WoW/Source/WorldClient/HD/HdForever.h"
+#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/HD/HdWater.h" // HD: hdWater needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdGI.h" // HD: hdGI needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h" // HD: hdContactShadow needs the world depth too
@@ -709,6 +710,13 @@ void HD::FogEndWorld() {
         snprintf(s_post.diag, sizeof(s_post.diag), "sunDir %.2f %.2f %.2f cam %.2f %.2f %.2f view %.2f %.2f %.2f",
                  sx, sy, sz, f.x, f.y, f.z, inv[8], inv[9], inv[10]);
         s_postValid = true;
+    }
+
+    // Lumenveil, LuxVelum and plain graphics draw their own fog: For Ever's goes on top only with Azeroth Remastered
+    if (Visuals::Current() != Visuals::AzerothRemastered) {
+        SetInfo("off: the For Ever fog belongs to Azeroth Remastered");
+        device->SetDepthStencilSurface(s_depthSurf);
+        return;
     }
 
     // HD: WoW Forever's fog for this place and time
