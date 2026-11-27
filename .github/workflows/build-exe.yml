@@ -24,7 +24,7 @@ jobs:
 
       - name: Build
         shell: cmd
-        run: cmake --build out\build\x64-Release --target Wow XvidDecoder
+        run: cmake --build out\build\x64-Release --target Wow
 
       - uses: actions/upload-artifact@v4
         with:
