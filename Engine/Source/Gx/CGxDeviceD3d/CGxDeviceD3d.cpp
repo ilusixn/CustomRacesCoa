@@ -3711,6 +3711,9 @@ void CGxDeviceD3d::DeviceRestoreDepthSurface() {
     }
 
     LPDIRECT3DSURFACE9 depthSurface = s_savedDepthSurface;
+    if (g_lumenveil && depthSurface == this->m_defDepthSurface) {
+        if (IDirect3DSurface9* lumen = CoA::Lumenveil::DepthSurface()) depthSurface = lumen;
+    }
     if (g_hdDepthOverride) { // HD: hdFog cvar (the restored depth goes through the same choice)
         LPDIRECT3DSURFACE9 colorSurface = nullptr;
         this->m_d3dDevice->GetRenderTarget(0, &colorSurface);
@@ -3813,6 +3816,10 @@ void CGxDeviceD3d::DeviceSetRenderTarget(EGxBuffer buffer, CGxTex* texture, uint
 
     LPDIRECT3DSURFACE9 depthSurface = this->m_defDepthSurface;
     LPDIRECT3DSURFACE9 colorSurface = this->m_defColorSurface;
+    // The default depth was taken at device init, maybe before Lumenveil had made its INTZ: ask for it every time
+    if (g_lumenveil) {
+        if (IDirect3DSurface9* lumen = CoA::Lumenveil::DepthSurface()) depthSurface = lumen;
+    }
 
     if (this->m_textureTarget[GxBuffers_Color].m_apiSpecific) {
         colorSurface = static_cast<LPDIRECT3DSURFACE9>(this->m_textureTarget[GxBuffers_Color].m_apiSpecific);
