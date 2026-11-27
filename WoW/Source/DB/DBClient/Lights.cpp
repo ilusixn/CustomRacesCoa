@@ -1,4 +1,5 @@
 #include "WoW/Source/WorldClient/HD/HdGxShader.h"
+#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "WoW/Source/WorldClient/HD/HdDayNightMath.h"
 #include <cstdint>
@@ -88,8 +89,8 @@ void InitLights(bool transform) {
 // VERIFY: b70039a6 auto
 // OFFSET: 0x007EBF30
 CImVector DayNight::LoadLightIntBand(float time, const LightParamsRec* params, int32_t band) {
-    // AR: Azeroth Remastered's world colours (HdForever.h) on Vulkan; elsewhere the 3.3.5 band with CoA's ambientShade.
-    if (HD::VulkanDevice()) return HD::WorldLightBand(params, band, time);
+    // AR: Azeroth Remastered's world colours (HdForever.h) with that pack; elsewhere the 3.3.5 band with CoA's ambientShade.
+    if (Visuals::Current() == Visuals::AzerothRemastered) return HD::WorldLightBand(params, band, time);
 
     LightIntBandRec rec;
     g_lightIntBandDB.GetRecord(band + 18 * params->m_id - 17, &rec);

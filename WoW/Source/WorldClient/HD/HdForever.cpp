@@ -1,6 +1,7 @@
 #include "WoW/Source/WorldClient/HD/HdTime.h"
 #include "WoW/Source/WorldClient/HD/HdDayNightMath.h"
 #include "WoW/Source/WorldClient/HD/HdForever.h"
+#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/WorldClient/HD/ForeverWorldLighting.h"
 #include "WoW/Source/WorldClient/HD/HdWorldLightingFrame.h"
 #include "WoW/Source/WorldClient/HD/HdArLight.h"
@@ -488,6 +489,8 @@ float HD::DefaultLightFloatBand(int32_t band) {
 const LightParamsRec* HD::ForeverLightParams(const LightRec* light, int32_t slot, const LightParamsRec* original) {
     RegisterCVars();
     if (!light || !original || slot < 0 || slot > 7) return original;
+    // other visuals keep the game's own light rows (a For Ever row's id names no LightIntBand row)
+    if (Visuals::Current() != Visuals::AzerothRemastered) return original;
     if (!s_triedLoad) Load();
 
     int32_t foreverId = SettingFor(light, slot, false);

@@ -29,6 +29,7 @@
 #include "Engine/Source/Tempest/CRect.h"
 #include "Engine/Source/Tempest/NTempest.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
+#include "WoW/Source/Ui/Visuals.h"
 #include "WoW/Source/DB/Rec/LightFloatBandRec.h"
 #include "WoW/Source/DB/Rec/LightParamsRec.h"
 #include "WoW/Source/DB/Rec/LightRec.h"
@@ -345,7 +346,15 @@ float DayNight::CalcIndividualColorFromDBRec(float time, const LightParamsRec* p
 // OFFSET: 0x007EBFF0
 void DayNight::LoadLightingBands(float time, CurrentLight* light, const LightParamsRec* params) {
     if (!params) params = HD::DefaultLightMetadata();
-    HD::LoadWorldLightFor(light, params, time, {light->m_diffuse, light->m_ambient, light->m_skyColors, light->m_sunCloudColors});
+    if (Visuals::Current() == Visuals::AzerothRemastered) {
+        HD::LoadWorldLightFor(light, params, time, {light->m_diffuse, light->m_ambient, light->m_skyColors, light->m_sunCloudColors});
+    } else {
+        // Lumenveil, LuxVelum and plain graphics: the game's own colour bands, as before Mado's engine
+        light->m_diffuse = DayNight::LoadLightIntBand(time, params, 0);
+        light->m_ambient = DayNight::LoadLightIntBand(time, params, 1);
+        for (int32_t i = 0; i < 6; i++) light->m_skyColors[i] = DayNight::LoadLightIntBand(time, params, 2 + i);
+        for (int32_t i = 0; i < 5; i++) light->m_sunCloudColors[i] = DayNight::LoadLightIntBand(time, params, 9 + i);
+    }
     light->m_shadowOpacity = DayNight::LoadLightIntBand(time, params, 8);
     light->m_waterColors[0] = DayNight::LoadLightIntBand(time, params, 14);
     light->m_waterColors[1] = DayNight::LoadLightIntBand(time, params, 15);
@@ -393,7 +402,14 @@ void DayNight::BlendColors(CurrentLight* dst, const CurrentLight* src, float t) 
         t = 1.0f;
     }
 
-    HD::BlendWorldLightFor(dst, src, t, {dst->m_diffuse, dst->m_ambient, dst->m_skyColors, dst->m_sunCloudColors}, {src->m_diffuse, src->m_ambient, src->m_skyColors, src->m_sunCloudColors});
+    if (Visuals::Current() == Visuals::AzerothRemastered) {
+        HD::BlendWorldLightFor(dst, src, t, {dst->m_diffuse, dst->m_ambient, dst->m_skyColors, dst->m_sunCloudColors}, {src->m_diffuse, src->m_ambient, src->m_skyColors, src->m_sunCloudColors});
+    } else {
+        dst->m_diffuse = DayNight::InterpColor(dst->m_diffuse, src->m_diffuse, t);
+        dst->m_ambient = DayNight::InterpColor(dst->m_ambient, src->m_ambient, t);
+        for (int32_t i = 0; i < 6; i++) dst->m_skyColors[i] = DayNight::InterpColor(dst->m_skyColors[i], src->m_skyColors[i], t);
+        for (int32_t i = 0; i < 5; i++) dst->m_sunCloudColors[i] = DayNight::InterpColor(dst->m_sunCloudColors[i], src->m_sunCloudColors[i], t);
+    }
     dst->m_waterColors[0] = DayNight::InterpColor(dst->m_waterColors[0], src->m_waterColors[0], t);
     dst->m_waterColors[1] = DayNight::InterpColor(dst->m_waterColors[1], src->m_waterColors[1], t);
     dst->m_waterColors[2] = DayNight::InterpColor(dst->m_waterColors[2], src->m_waterColors[2], t);
@@ -737,7 +753,22 @@ float DayNight::InterpTable(const C2Vector* table, uint32_t count, float t) {
 void DayNight::BlendOutputs(CurrentLight* dst, const CurrentLight* src, float t) {
     CImVector color;
 
-    HD::BlendWorldLightFor(dst, src, t, {dst->m_diffuse, dst->m_ambient, dst->m_skyColors, dst->m_sunCloudColors}, {src->m_diffuse, src->m_ambient, src->m_skyColors, src->m_sunCloudColors});
+    if (Visuals::Current() == Visuals::AzerothRemastered) {
+        HD::BlendWorldLightFor(dst, src, t, {dst->m_diffuse, dst->m_ambient, dst->m_skyColors, dst->m_sunCloudColors}, {src->m_diffuse, src->m_ambient, src->m_skyColors, src->m_sunCloudColors});
+    } else {
+        DayNight::ColorLerpBytes(&color, &dst->m_ambient, &src->m_ambient, t);
+        dst->m_ambient = color;
+        DayNight::ColorLerpBytes(&color, &dst->m_diffuse, &src->m_diffuse, t);
+        dst->m_diffuse = color;
+        for (int32_t i = 0; i < 6; i++) {
+            DayNight::ColorLerpBytes(&color, &dst->m_skyColors[i], &src->m_skyColors[i], t);
+            dst->m_skyColors[i] = color;
+        }
+        for (int32_t i = 0; i < 5; i++) {
+            DayNight::ColorLerpBytes(&color, &dst->m_sunCloudColors[i], &src->m_sunCloudColors[i], t);
+            dst->m_sunCloudColors[i] = color;
+        }
+    }
     DayNight::ColorLerpBytes(&color, &dst->m_shadowOpacity, &src->m_shadowOpacity, t);
     dst->m_shadowOpacity = color;
 
@@ -2846,7 +2877,9 @@ void DayNight::SetColors() {
     }
 
     // Publish the SAME selected/overridden/blended value for all receivers.
-    HD::PublishWorldLightFor(&info.m_bands, {info.m_bands.m_diffuse, info.m_bands.m_ambient, info.m_bands.m_skyColors, info.m_bands.m_sunCloudColors});
+    if (Visuals::Current() == Visuals::AzerothRemastered) {
+        HD::PublishWorldLightFor(&info.m_bands, {info.m_bands.m_diffuse, info.m_bands.m_ambient, info.m_bands.m_skyColors, info.m_bands.m_sunCloudColors});
+    }
     worldUpdate.Finish();
     DayNight::SetLightColors();
 
