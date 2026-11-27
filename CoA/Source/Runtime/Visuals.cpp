@@ -2,6 +2,7 @@
 #include "CoA/Source/Runtime/Log.h"
 #include "CoA/Source/Runtime/Lumenveil.h"
 #include "CoA/Source/Runtime/LuxVelum.h"
+#include "Engine/Source/ConsoleBase/ConsoleVar.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <cstdio>
@@ -62,6 +63,42 @@ namespace {
         }
     }
 
+    // Lumenveil64.dll and LuxVelum64.dll read their own ini once, when they load; neither host checks it. The chosen
+    // pack's switch must therefore be in the file before Load(). WritePrivateProfileStringW edits just that line and
+    // leaves the file's comments and encoding alone.
+    void SetIniEnable(const wchar_t* file, const wchar_t* section, bool enable) {
+        const std::wstring path = ExeDir() + L"\\" + file;
+        WritePrivateProfileStringW(section, L"Enable", enable ? L"1" : L"0", path.c_str());
+    }
+
+    void PrepareIniSwitches(unsigned choice) {
+        if (choice == CoA::Visuals::Lumenveil) {
+            SetIniEnable(L"CoAVolFog.ini", L"CoAVolFog", true);
+            SetIniEnable(L"LuxVelum.ini", L"LuxVelum", false);
+        } else if (choice == CoA::Visuals::LuxVelum) {
+            SetIniEnable(L"CoAVolFog.ini", L"CoAVolFog", false);
+            SetIniEnable(L"LuxVelum.ini", L"LuxVelum", true);
+        }
+    }
+
+    // WaystoneHD's "Azeroth Remastered (pack settings)" button resets these masters to their code default 0 and saves
+    // that to Config.wtf. Lumenveil's own look has all eight on. The cvars exist in Azeroth Remastered (its Lumen
+    // layer) and are absent in the D3D9 packs, so this only acts where it is meaningful.
+    void RestoreLumenveilMasters() {
+        static const char* const masters[] = {
+            "hdLvFog", "hdLvLamps", "hdLvHalos", "hdLvSpells",
+            "hdLvShafts", "hdLvMemory", "hdLvTerrain", "hdLvLantern",
+        };
+
+        for (const char* name : masters) {
+            CVar* var = CVar::LookupRegistered(name);
+
+            if (var && var->m_intValue == 0) {
+                var->Set(1, true, false, false, true);
+                CoA::Log::Printf("Visuals: Lumenveil restored %s=1", name);
+            }
+        }
+    }
 
     bool Parse(unsigned& out, const wchar_t* text) {
         if (!text || !*text) {
@@ -207,12 +244,29 @@ bool CoA::Visuals::Set(unsigned choice) {
 
     fprintf(file, "%u\n", choice);
     fclose(file);
+
+    // Choosing Lumenveil in the options while Azeroth Remastered is running: its Lumen layer cvars exist there, so
+    // put Lumenveil's own values back now and save them for the next start.
+    if (choice == Lumenveil) {
+        RestoreLumenveilMasters();
+    }
+
     return true;
+}
+
+void CoA::Visuals::ApplyPackDefaults() {
+    if (Current() != Lumenveil) {
+        return;
+    }
+
+    // A start that was already on Lumenveil (no dropdown change) still repairs values another pack's add-on saved.
+    RestoreLumenveilMasters();
 }
 
 void CoA::Visuals::Start() {
     unsigned const choice = Current();
     SwapFogData(choice);
+    PrepareIniSwitches(choice);
 
     switch (choice) {
         case Lumenveil:

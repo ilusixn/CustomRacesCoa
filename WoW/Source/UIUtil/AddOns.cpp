@@ -1,6 +1,7 @@
 #include "AddOns.h"
 #include "CoA/Source/Modules/AddonTaint.h"
 #include "CoA/Source/Modules/RealmDataClient.h"
+#include "CoA/Source/Runtime/Visuals.h"
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
@@ -850,6 +851,13 @@ bool IsAddOnLoadable(const char* name, bool demandLoad, UIADDON_LOADABLE_REASON&
 
     if (!addon) {
         reason = UIADDON_MISSING;
+        return false;
+    }
+
+    // CoA: WaystoneHD is the Azeroth Remastered settings add-on. Its "Azeroth Remastered (pack settings)" button
+    // writes AR's cvar values over Lumenveil's, so it has no business loading in Standard, Lumenveil or LuxVelum.
+    if (CoA::Visuals::Current() != CoA::Visuals::AzerothRemastered && _stricmp(name, "WaystoneHD") == 0) {
+        reason = UIADDON_DISABLED;
         return false;
     }
 

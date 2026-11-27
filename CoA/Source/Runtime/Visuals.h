@@ -17,6 +17,8 @@ namespace CoA::Visuals {
     unsigned Pending();
     // Writes Visuals.txt for the next start. False when the file cannot be written.
     bool Set(unsigned choice);
+    // After Config.wtf is read: puts back the chosen pack's own cvar values that the other pack's add-on saved.
+    void ApplyPackDefaults();
     void Start();
 }
 

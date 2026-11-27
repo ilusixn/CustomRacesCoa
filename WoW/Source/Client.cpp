@@ -6,6 +6,7 @@
 #include "CoA/Source/Modules/Camera.h"
 #include "CoA/Source/Runtime/ClientHooks.h"
 #include "CoA/Source/Runtime/Dxvk.h"
+#include "CoA/Source/Runtime/Visuals.h"
 #include "CoA/Source/Modules/RealmDataClient.h"
 #include "CoA/Source/Runtime/Lifecycle.h"
 #include <cstdio>
@@ -1755,6 +1756,8 @@ bool InitializeGlobal() {
     ConsoleInitializeClientCommand();
     // CoA: AscMisc.cpp:ApplyConfigFile (Extensions.dll patch 0x406851) -- -config names another file.
     CVar::Initialize(g_configFileName);
+    // The graphics pack's own values win over what the other pack's add-on saved in Config.wtf.
+    CoA::Visuals::ApplyPackDefaults();
     CVar::ArchiveCodeRegisteredOnly();
 
     {

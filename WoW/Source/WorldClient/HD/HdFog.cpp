@@ -17,6 +17,7 @@
 #include "WoW/Source/WorldClient/HD/HdForever.h"
 #include "WoW/Source/Ui/Visuals.h"
 #include "CoA/Source/Runtime/Lumenveil.h"
+#include "CoA/Source/Runtime/Visuals.h"
 #include "WoW/Source/WorldClient/HD/HdWater.h" // HD: hdWater needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdGI.h" // HD: hdGI needs the world depth too
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h" // HD: hdContactShadow needs the world depth too
@@ -566,10 +567,14 @@ void HD::FogBeginWorld() {
     RegisterCVars();
     s_active = false;
     s_postValid = false;
-    // Outside Azeroth Remastered the world keeps the game's depth buffer: Lumenveil and LuxVelum read it for their fog
+    // Outside Azeroth Remastered the world keeps the game's depth buffer: Lumenveil and LuxVelum read it for their fog.
+    // Their fog owns the world depth: a hdRays/hdGI/hdContactShadow left on by Azeroth Remastered must not make the
+    // For Ever fog pass take that depth away (Lumenveil then reads 1.0 everywhere and fogs the whole screen).
     s_lvWorldColor = nullptr;
-    if (Visuals::Current() != Visuals::AzerothRemastered && !HD::BloomWantsDepth() && !HD::GIWantsDepth() &&
-        !HD::ContactShadowWantsDepth()) {
+    const unsigned pack = CoA::Visuals::Current();
+    const bool fogDepthOwner = pack == CoA::Visuals::Lumenveil || pack == CoA::Visuals::LuxVelum;
+    if (fogDepthOwner || (Visuals::Current() != Visuals::AzerothRemastered && !HD::BloomWantsDepth() &&
+        !HD::GIWantsDepth() && !HD::ContactShadowWantsDepth())) {
         if (s_depthTex) ReleaseTargets();
         SetInfo("off: the For Ever fog belongs to Azeroth Remastered");
         IDirect3DDevice9* lvDevice = Device();
