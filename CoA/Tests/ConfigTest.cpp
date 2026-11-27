@@ -35,6 +35,8 @@ COA_TEST(Config_ReplacesScalarMaps) {
     CHECK(CoATest::Call(L, "C_Config", "GetIntConfig", { "s:A" }) == std::vector<std::string>{ "6" });
     CHECK(CoATest::Call(L, "C_Config", "GetIntConfig", { "s:B" }) == std::vector<std::string>{ "nil" });
     CHECK(CoATest::Call(L, "C_Config", "GetBoolConfig", { "s:FLAG" }) == std::vector<std::string>{ "nil" });
+    // Unless a realm turns it on, the unreleased Skinshifter class reads as off.
+    CHECK(CoATest::Call(L, "C_Config", "GetBoolConfig", { "s:CONFIG_SKINSHIFTER_ENABLED" }) == std::vector<std::string>{ "false" });
     // A missing name argument returns nothing.
     CHECK(CoATest::Call(L, "C_Config", "GetIntConfig").empty());
     lua_close(L);

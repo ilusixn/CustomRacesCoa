@@ -119,6 +119,12 @@ namespace {
     }
 
     int GetBoolConfig(lua_State* L) {
+        std::string name;
+        // CoA Custom's glue shows Stefan's unreleased Skinshifter (class 33) unless the realm says no; no realm runs it
+        if (lua_isstring(L, 1) && (name = lua_tostring(L, 1)) == "CONFIG_SKINSHIFTER_ENABLED" && !CoA::Config::Bool(name.c_str())) {
+            CoA::Script::PushBool(L, false);
+            return 1;
+        }
         return GetScalar<bool>(L, CoA::Config::Bool);
     }
 
