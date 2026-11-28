@@ -47,6 +47,9 @@ unsigned RaceOf(unsigned race)
         case 123: return 90; // Mogu (AllRaces v12)
         case 125: return 91; // LostOne (AllRaces v12)
         case 94: return 92;  // Snagtooth (Alliance; id 94 wraps to Murloc 30): the retail virmen
+        case 126: return 93; // Tortollan (Alliance; wraps to Murloc 30) - ProfessionCraft pack (Brad), C:/CoA-Build/tsq
+        case 117: return 94; // Satyr (Horde; wraps to Naga 21)
+        case 108: return 95; // Quillboar (Horde; wraps to Zandalari 12)
         case 104: return 65; // Slime Giant (Horde; id 104 wraps to Troll)
         case 101: return 61; // Venthyr (Horde; id 101 so the 32-bit race masks wrap to Undead)
         case 107: return 60; // Kyrian (Alliance; id 107 so the 32-bit race masks wrap to Draenei)
@@ -1389,6 +1392,9 @@ namespace
         static auto const mogu = ReadSelections(L"EsteriaMogu.bin");
         static auto const lostone = ReadSelections(L"EsteriaLostOne.bin");
         static auto const snagtooth = ReadSelections(L"EsteriaSnagtooth.bin");
+        static auto const tortollan = ReadSelections(L"EsteriaTortollan.bin");
+        static auto const satyr = ReadSelections(L"EsteriaSatyr.bin");
+        static auto const quillboar = ReadSelections(L"EsteriaQuillboar.bin");
         switch (race)
         {
             case 54: return naga;
@@ -1424,6 +1430,9 @@ namespace
             case 90: return mogu;
             case 91: return lostone;
             case 92: return snagtooth;
+            case 93: return tortollan;
+            case 94: return satyr;
+            case 95: return quillboar;
             case 66: return tarasek;
             case 69:
             case 70: return drakonid;
@@ -1469,6 +1478,9 @@ namespace
             case 90: return L"EsteriaMoguTextures.bin";
             case 91: return L"EsteriaLostOneTextures.bin";
             case 92: return L"EsteriaSnagtoothTextures.bin";
+            case 93: return L"EsteriaTortollanTextures.bin";
+            case 94: return L"EsteriaSatyrTextures.bin";
+            case 95: return L"EsteriaQuillboarTextures.bin";
             case 66: return L"EsteriaTarasekTextures.bin";
             case 69:
             case 70: return L"EsteriaDrakonidTextures.bin";
@@ -1514,6 +1526,9 @@ namespace
             case 90: return "Mogu";
             case 91: return "LostOne";
             case 92: return "Snagtooth";
+            case 93: return "Tortollan";
+            case 94: return "Satyr";
+            case 95: return "Quillboar";
             default: return "Haranir";
         }
     }
