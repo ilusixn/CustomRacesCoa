@@ -322,6 +322,13 @@ int32_t CVar::SaveCvar(const char* name, const char* value, void* arg) {
 // CoA: AscCVarHooks.cpp:Hook766640 -- SaveCvar's body, which the DLL's own lastCharacterIndex write calls directly.
 int32_t CVar::WriteCvarLine(const char* name, const char* value, void* arg) {
     char line[260];
+
+    // CoA: a value too long for the line (the HD status cvars) lost its closing quote, and the next SETs in Config.wtf
+    // were read as part of it (gxApi, lumenveil): such a value is not saved.
+    if (SStrLen(name) + SStrLen(value) + 8 >= sizeof(line) || std::strpbrk(value, "\"\r\n")) {
+        return 1;
+    }
+
     SStrPrintf(line, sizeof(line), "SET %s \"%s\"\n", name, value);
 
     uint32_t written = 0;
