@@ -22,6 +22,7 @@
 #include "Engine/Source/Retail/BodyShape.h"
 #if defined(WOWDECOMP_RETAIL_ASSETS)
 #include "Engine/Source/Retail/Centaur.h"
+#include "Engine/Source/Retail/CollectionPiece.h"
 #endif
 #include "Engine/Source/Base/Handle.h"
 #include "Engine/Source/Base/ObjectAlloc.h"
@@ -115,7 +116,7 @@ void ClearSkinParents(CM2Model* model) {
 bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& frame) {
     const uint32_t own = child->m_attachmentId;
     if (own < 55 || own > 61 || own == 58 || !child->m_shared || !child->m_shared->m_fileName || !parent->m_shared || !parent->m_shared->m_data) return false;
-    if (!std::strstr(child->m_shared->m_fileName, "collections")) return false;
+    if (!std::strstr(child->m_shared->m_fileName, "collections") || !IsLegCollectionPiece(child->m_shared->m_fileName)) return false;
     const M2Data* data = parent->m_shared->m_data;
     const uint16_t ownSocket = own < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[own] : 0xffff;
     if (ownSocket < data->m_attachments.m_count && data->m_attachments[ownSocket].m_bone < data->m_bones.m_count) {

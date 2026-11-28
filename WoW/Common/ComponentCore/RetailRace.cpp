@@ -56,6 +56,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include "Engine/Source/Retail/CollectionPiece.h"
 #include <vector>
 
 #ifdef _WIN32
@@ -1220,6 +1221,12 @@ void FitLowerAttachments(CCharacterComponent* character) {
         const float bodyHeight = scale * 1.9f;
         const bool ownPlausible = ownValid && data->m_attachments[ownSocket].m_position.z < 0.6f * bodyHeight;
         if (retailStyle || ownPlausible) continue;   // the model's own socket already holds it correctly
+        if (!IsLegCollectionPiece(piece->m_shared->m_fileName)) {   // a chest or collar piece on 59 would land on a foot bone
+            Log("collection piece %s race %u: removed (id %u is not a leg piece here)", piece->m_shared->m_fileName,
+                unsigned(character->m_data.m_preferences.m_raceID), unsigned(own));
+            piece->DetachFromParent();
+            continue;
+        }
         static const uint32_t bodySocket[7] = {48, 7, 9, 0, 47, 8, 10};   // index = id - 55: right foot / lower leg / upper leg, 58 unused, left ones
         const uint32_t bodyId = bodySocket[own - 55];
         const uint16_t socket = bodyId && bodyId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[bodyId] : 0xffff;
