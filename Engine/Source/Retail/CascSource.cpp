@@ -9,6 +9,7 @@
 #include "Engine/Source/Retail/EtherealModel.h"
 #include <CascLib.h>
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -22,6 +23,7 @@
 
 namespace Retail {
 namespace {
+std::atomic<PackedAssetReader> packedAssetReader{nullptr};
 std::string Normalize(std::string name) {
     for (auto& c : name) {
         if (c == '\\') c = '/';
@@ -56,6 +58,31 @@ bool TableName(const std::string& name) {
     return false;
 }
 bool Failure(std::string& error, const char* message) { error = message; return false; }
+
+// 3.3.5 draws only power-of-two textures (others show as the green missing-texture fill); retail's decor thumbnails
+// are 400 x 400 DXT. Copies mip 0's blocks into the top-left of the next power-of-two canvas, padding with zero blocks
+// and dropping the mip chain; the UI crops back with SetTexCoord. Leaves anything else untouched.
+void PadBlpToPowerOfTwo(std::vector<uint8_t>& bytes) {
+    const auto u32 = [&](size_t at) { uint32_t v; std::memcpy(&v, bytes.data() + at, 4); return v; };
+    const uint32_t w = u32(12), h = u32(16), offset = u32(20), size = u32(84);
+    const auto pow2 = [](uint32_t v) { uint32_t p = 1; while (p < v) p <<= 1; return p; };
+    if (bytes[8] != 2 || !w || !h || w > 2048 || h > 2048 || (w % 4) || (h % 4) || (pow2(w) == w && pow2(h) == h))
+        return;
+    const uint32_t block = bytes[10] == 0 ? 8 : 16; // DXT1, else DXT3/DXT5
+    const uint32_t rowBytes = w / 4 * block, rows = h / 4, W = pow2(w), H = pow2(h), outRow = W / 4 * block;
+    if (size < rowBytes * rows || uint64_t(offset) + rowBytes * rows > bytes.size()) return;
+    constexpr uint32_t data = 148 + 1024; // header, then BLP2's 256-entry palette (unused by DXT)
+    std::vector<uint8_t> out(data + size_t(outRow) * (H / 4), 0);
+    std::memcpy(out.data(), bytes.data(), 12);
+    out[11] = 0; // no mips
+    const uint32_t header[] = { W, H, data, outRow * (H / 4) };
+    std::memcpy(out.data() + 12, header, 8);
+    std::memcpy(out.data() + 20, header + 2, 4);
+    std::memcpy(out.data() + 84, header + 3, 4);
+    for (uint32_t y = 0; y < rows; ++y)
+        std::memcpy(out.data() + data + size_t(y) * outRow, bytes.data() + offset + size_t(y) * rowBytes, rowBytes);
+    bytes.swap(out);
+}
 bool CascFailure(std::string& error, const char* operation) {
     error = std::string(operation) + " (CascLib error " + std::to_string(GetCascError()) + ")";
     return false;
@@ -98,6 +125,14 @@ struct Reference {
 
 struct CascSource::Impl {
     std::mutex mutex;
+    // Packed originals (see SetPackedAssetReader): 0 absent or no reader, 1 found, -1 unreadable.
+    int ReadPacked(const char* name, std::vector<uint8_t>& bytes, std::string& error, uint32_t* size) {
+        if (auto reader = packedAssetReader.load()) return reader(name, bytes, error, size);
+        return 0;
+    }
+    std::string PackedName(const Reference& ref) const {
+        return "EsteriaRetail\\" + product + "-" + build + "\\" + std::to_string(locale) + "\\" + std::to_string(ref.id) + ".bin";
+    }
     HANDLE storage = nullptr;
     HANDLE cacheMutex = nullptr;
     std::string path, product = "wow", region = "us", build, keys, tables, cache, tablePolicy = "tables";
@@ -171,6 +206,11 @@ struct CascSource::Impl {
     }
 
     bool Fetch(const Reference& ref, const std::string& internal, std::vector<uint8_t>& bytes, std::string& error, bool lenient = false) {
+        if (configured && ref.id && !build.empty() && !lenient) {
+            const int packed = ReadPacked(PackedName(ref).c_str(), bytes, error, nullptr);
+            if (packed < 0) return false;
+            if (packed > 0) { ++stats.reused; return true; }
+        }
         if (files) {
             if (!configured || !ref.id) return Failure(error, "Offline Retail packs require configured FileDataID references");
             std::ifstream input(std::filesystem::path(path) / (std::to_string(ref.id) + ".bin"), std::ios::binary | std::ios::ate);
@@ -503,6 +543,12 @@ bool CascSource::Exists(const char* name, std::string& error) {
     std::string internal;
     File file;
     if (!m_impl->Resolve(Normalize(name ? name : ""), ref, internal, error)) return false;
+    if (ref.id && !m_impl->build.empty()) {
+        std::vector<uint8_t> original;
+        uint32_t size = 0;
+        const int found = m_impl->ReadPacked(m_impl->PackedName(ref).c_str(), original, error, &size);
+        if (found) return found > 0;
+    }
     if (m_impl->files) return ref.id && std::filesystem::is_regular_file(std::filesystem::path(m_impl->path) / (std::to_string(ref.id) + ".bin"));
     std::vector<uint8_t> cached;
     const auto path = m_impl->CachePath(ref, internal, false);
@@ -630,8 +676,13 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
         // BLP2 format version 1 is the existing client's native texture format.
         success = bytes.size() >= 148 && std::memcmp(bytes.data(), "BLP2\1\0\0\0", 8) == 0;
         if (!success) error = "Retail texture is not a supported BLP2 file";
+        if (success) PadBlpToPowerOfTwo(bytes);
+    } else if (ext == ".ogg" || ext == ".mp3") {
+        // CoA: sound files (mount sounds, SoundEntries DirectoryBase "retail") are served as they are
+        success = bytes.size() > 16;
+        if (!success) error = "Retail sound file is empty";
     } else {
-        success = Failure(error, "Retail runtime supports M2, SKIN, ANIM and BLP references only");
+        success = Failure(error, "Retail runtime supports M2, SKIN, ANIM, BLP and OGG references only");
     }
     if (!success) bytes.clear();
     else s.cachedSizes[key] = static_cast<uint32_t>(bytes.size());
@@ -669,6 +720,16 @@ bool CascSource::CachedOriginalSize(const char* name, uint32_t& size) {
     return true;
 }
 
+std::vector<std::string> CascSource::Dependencies(const char* modelName) {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    std::string base = Normalize(modelName ? modelName : "");
+    base = base.substr(0, base.find_last_of('.'));
+    std::vector<std::string> names;
+    for (const auto& dep : m_impl->dependencies)
+        if (dep.first.compare(0, base.size(), base) == 0) names.push_back(dep.first);
+    return names;
+}
+
 void CascSource::ReleaseModel(const char* name) {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     const auto model = m_impl->models.find(Normalize(name ? name : ""));
@@ -684,6 +745,8 @@ CascSource::Statistics CascSource::Stats() {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     return m_impl->stats;
 }
+
+void SetPackedAssetReader(PackedAssetReader reader) { packedAssetReader.store(reader); }
 
 CascSource& Source() {
     static CascSource retail, forever(SourceKind::Forever);

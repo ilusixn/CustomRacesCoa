@@ -684,6 +684,9 @@ int32_t TextureLoadBlpMips(char* fileName, char* extension, int32_t flags, MipBi
                 format = GxTex_Argb4444;
                 pixels = PIXEL_ARGB4444;
             }
+        } else if (static_cast<uint32_t>(pixels) >= NUM_PIXEL_FORMATS) {
+            // CoA: BC5 decodes to ARGB8888 in Lock; unknown formats then fail there instead of copying garbage.
+            pixels = PIXEL_ARGB8888;
         }
     }
 
@@ -889,19 +892,26 @@ void TextureGetTextureFormats(PIXEL_FORMAT& pixelFormat, EGxTexFormat& gxTexForm
 
             break;
 
+        case PIXEL_BC5:
+            gxTexFormat = GxTex_Argb8888;
+            pixelFormat = PIXEL_ARGB8888;
+            break;
+
         default:
+            // Unknown BLP preferred format: the original left the out-params uninitialized (ITexCreate crash).
+            // The DXT decode of such files fails in CBLPFile::Lock2 and the texture falls back to solid.
+            gxTexFormat = alphaBits > 1 ? GxTex_Argb8888 : (alphaBits == 1 ? GxTex_Argb1555 : GxTex_Rgb565);
+            pixelFormat = PIXEL_ARGB8888;
             break;
     }
 }
 
 // VERIFY: 7e1eb12e manual
 // OFFSET: 0x004B6180
-uint32_t TextureCacheGetMaxSize() {
-    uint32_t size = 0x4000000;
+static uint32_t TextureCacheLimit();
 
-    if (OsGetPhysicalMemory() <= 0x40000000) {
-        size = 0x2000000;
-    }
+uint32_t TextureCacheGetMaxSize() {
+    uint32_t size = TextureCacheLimit();
 
     return g_theGxDevicePtr->DeviceApi() == GxApi_D3d9Ex ? 0 : size;
 }
@@ -1050,12 +1060,16 @@ void AsyncTextureWait(CTexture* texture) {
 
 // VERIFY: 6e25a772 manual
 // OFFSET: 0x004B6580
-void TextureSetCacheSize(int32_t size) {
-    uint32_t maxSize = 0x4000000;
+// CoA perf: the original caps the freed-texture cache at 64 MB (32 MB under 1 GB of RAM), sized for 2008 32-bit
+// clients; with a small cache every texture that falls out is destroyed and created again (thousands per session).
+// The x64 client scales it with the machine: 32 MB under 1 GB, 256 MB under 8 GB, 1 GB above.
+static uint32_t TextureCacheLimit() {
+    const uint64_t ram = OsGetPhysicalMemory();
+    return ram <= 0x40000000ull ? 0x2000000u : ram < 0x200000000ull ? 0x10000000u : 0x40000000u;
+}
 
-    if (OsGetPhysicalMemory() <= 0x40000000) {
-        maxSize = 0x2000000;
-    }
+void TextureSetCacheSize(int32_t size) {
+    uint32_t maxSize = TextureCacheLimit();
 
     if (g_theGxDevicePtr->DeviceApi() == GxApi_D3d9Ex) {
         maxSize = 0;
@@ -1793,8 +1807,8 @@ int32_t PumpBlpTextureAsync(CTexture* texture, void* data) {
     RequestImageDimensions(&width, &height, &bestMip);
     texture->m_bestMip = bestMip;
 
-    PIXEL_FORMAT pixelFormat;
-    EGxTexFormat gxTexFormat;
+    PIXEL_FORMAT pixelFormat = PIXEL_ARGB8888;
+    EGxTexFormat gxTexFormat = GxTex_Argb8888;
     TextureGetTextureFormats(pixelFormat, gxTexFormat, static_cast<PIXEL_FORMAT>(image.m_header.m_preferredFormat), image.m_header.m_alphaSize);
 
     s_pumping = 1;
@@ -1942,7 +1956,10 @@ int32_t LoadBlpMips(char* fileName, char* extension, int32_t flags, MipBits** im
     PIXEL_FORMAT format;
 
     if (!pixelFormat || (format = *pixelFormat) == PIXEL_UNSPECIFIED) {
-        if (image.m_header.m_alphaSize) {
+        // CoA: BC5 only blits to ARGB8888, so it may not pick a 16-bit format.
+        if (image.m_header.m_preferredFormat == PIXEL_BC5) {
+            format = PIXEL_ARGB8888;
+        } else if (image.m_header.m_alphaSize) {
             format = image.m_header.m_alphaSize != 1 ? PIXEL_ARGB4444 : PIXEL_ARGB1555;
         } else {
             format = PIXEL_RGB565;
@@ -2104,7 +2121,8 @@ const char* CTexture::GetObjectName() {
 // VERIFY: e23c2bfb manual
 // OFFSET: [0x004B8830, 0x004B91D0]
 CTexture::~CTexture() {
-    if (this->m_gxTex) {
+    // CoA: at shutdown the device can already be gone (null device crash in the destructor)
+    if (this->m_gxTex && g_theGxDevicePtr) {
         TextureFreeGxTex(this->m_gxTex, this->m_filename);
     }
 

@@ -43,7 +43,6 @@
 #include "WoW/Source/Extension/ExtensionMgr.h"
 #include <cstdarg>
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -979,6 +978,29 @@ void BindBody(CCharacterComponent* character, CM2Model* model, const Look& look,
                 }
             }
         }
+        // Dev Menu baking (local tool only): with C:\CoA-Build\bake\dump\on present, save each finished body sheet
+        // so dressed NPCs can be shipped as plain baked textures.
+        if (!belt && GetFileAttributesA("C:\\CoA-Build\\bake\\dump\\on") != INVALID_FILE_ATTRIBUTES) {
+            std::vector<uint8_t> blp;
+            Retail::BuildBlp(sheet, blp);
+            char file[256];
+            const auto& pr = character->m_data.m_preferences;
+            int n = std::snprintf(file, sizeof(file), "C:/CoA-Build/bake/dump/look_%u_%u_%u_%u_%u_%u_%u", pr.m_raceID, pr.m_sexID,
+                pr.m_skinID, pr.m_faceId, pr.m_hairStyleId, pr.m_hairColorId, pr.m_facialHairId);
+            for (uint32_t i = 0; i < 11 && n > 0 && n < int(sizeof(file)) - 12; ++i)
+                n += std::snprintf(file + n, sizeof(file) - n, "_%u", unsigned(character->m_itemDisplayID[i]));
+            if (FILE* out = std::fopen((std::string(file) + ".blp").c_str(), "wb")) {
+                std::fwrite(blp.data(), 1, blp.size(), out);
+                std::fclose(out);
+            }
+            if (FILE* out = std::fopen((std::string(file) + ".txt").c_str(), "w")) {
+                std::fprintf(out, "race %u\nsex %u\nitems", unsigned(character->m_data.m_preferences.m_raceID),
+                    unsigned(character->m_data.m_preferences.m_sexID));
+                for (uint32_t i = 0; i < 11; ++i) std::fprintf(out, " %u", unsigned(character->m_itemDisplayID[i]));
+                std::fprintf(out, "\nkey %s\n", name.c_str());
+                std::fclose(out);
+            }
+        }
         CTexture* texture = MakeTexture(name, sheet);
         Log("body %s: %zu item layers, texture %p, %lu ms, model flags %u", name.c_str(), layers.size(),
             static_cast<void*>(texture), GetTickCount() - start, unsigned(model->m_fFlags));
@@ -1142,14 +1164,6 @@ void FitFacelessShoulders(CCharacterComponent* character) {
 }
 }
 
-// Retail "collection" pieces live in item\objectcomponents\collections\, whatever their own file name starts with.
-static bool IsCollectionPiece(const CM2Model* piece) {
-    if (!piece || !piece->m_shared) return false;
-    std::string name = piece->m_shared->m_fileName;
-    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return name.find("collections") != std::string::npos;
-}
-
 // Knee (7, 8), hip (9, 10) and belt buckle (53) pieces: on tall or custom skeletons they came out far above the body (Nightborne, Void
 // Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket.
 void FitLowerAttachments(CCharacterComponent* character) {
@@ -1165,45 +1179,56 @@ void FitLowerAttachments(CCharacterComponent* character) {
         Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
             unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
             any->m_shared ? any->m_shared->m_fileName : "?");
-    // Retail "collection" foot pieces name attachment 54/55, which sits at head height on these skeletons (re-seating them on the foot
-    // sockets 47/48 did not move them): the boots are already drawn by the body geometry, so drop the floating piece.
-    for (CM2Model* foot = parent->m_attachList, *after = nullptr; foot; foot = after) {
-        after = foot->m_attachNext;
-        if (foot->m_attachmentId < 54 || foot->m_attachmentId > 57 || !IsCollectionPiece(foot)) continue;
-        const uint16_t socket = foot->m_attachmentId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[foot->m_attachmentId] : 0xffff;
-        if (socket < data->m_attachments.m_count && data->m_attachments[socket].m_position.z < 1.f) continue;
-        Log("foot piece %s race %u: removed (socket %u at head height)", foot->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(foot->m_attachmentId));
-        foot->DetachFromParent();
-    }
-    for (CM2Model* any = parent->m_attachList; any; any = any->m_attachNext)
-        Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
-            unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
-            any->m_shared ? any->m_shared->m_fileName : "?");
-    // Retail "collection" foot pieces name attachment 54/55, which sits at the head on these skeletons; the feet sockets are 47 (left)
-    // and 48 (right).
-    for (CM2Model* foot = parent->m_attachList; foot; foot = foot->m_attachNext) {
-        if (foot->m_attachmentId < 54 || foot->m_attachmentId > 57 || !foot->m_shared) continue;
-        const bool left = std::strstr(foot->m_shared->m_fileName, "feet_left") != nullptr;
-        if (!left && !std::strstr(foot->m_shared->m_fileName, "feet_right")) continue;
-        const uint32_t id = left ? 47 : 48;
-        const uint16_t socket = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
-        if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) continue;
-        const auto& attachment = data->m_attachments[socket];
-        const bool fitted = foot->SetAttachmentFrame(attachment.m_bone, attachment.m_position, 1.f);
-        Log("foot piece %s race %u: socket %u bone %u %s", foot->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID),
-            id, unsigned(attachment.m_bone), fitted ? "fitted" : "not fitted");
+    // Retail "collection" boot / lower-leg / upper-leg pieces are modelled in place on the skeleton and hang on attachment 55-57 (right)
+    // and 59-61 (left) with a ZERO offset on the bone, as the Night Elf's own sockets do. Races whose attachment is missing or sits
+    // elsewhere (Void Elf: 55 at head height) get the piece seated on the foot (47/48), knee (7/8) or hip (9/10) bone with that same
+    // zero offset. 54 / 58 (arm-style pieces) are dropped when their socket is at head height.
+    for (CM2Model* piece = parent->m_attachList, *after = nullptr; piece; piece = after) {
+        after = piece->m_attachNext;
+        const uint32_t own = piece->m_attachmentId;
+        if (own < 54 || own > 61 || !piece->m_shared) continue;
+        if (!std::strstr(piece->m_shared->m_fileName, "collections")) continue;   // retail collection pieces only (folder or file prefix)
+        const uint16_t ownSocket = own < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[own] : 0xffff;
+        const bool ownValid = ownSocket < data->m_attachments.m_count && data->m_attachments[ownSocket].m_bone < data->m_bones.m_count;
+        const bool retailStyle = ownValid && std::fabs(data->m_attachments[ownSocket].m_position.x) + std::fabs(data->m_attachments[ownSocket].m_position.y) +
+            std::fabs(data->m_attachments[ownSocket].m_position.z) < 0.01f;
+        if (own == 54 || own == 58) {
+            if (!ownValid || data->m_attachments[ownSocket].m_position.z >= 1.f) {
+                Log("collection piece %s race %u: removed (socket %u)", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(own));
+                piece->DetachFromParent();
+            }
+            continue;
+        }
+        // A valid own socket below hip height is where the 32-bit client hangs the piece too (Gnome: 55/59 carry an offset, and
+        // re-seating them on the bare foot bone put the boots behind or beside the feet). Only missing or misplaced sockets move.
+        const float bodyHeight = scale * 1.9f;
+        const bool ownPlausible = ownValid && data->m_attachments[ownSocket].m_position.z < 0.6f * bodyHeight;
+        if (retailStyle || ownPlausible) continue;   // the model's own socket already holds it correctly
+        static const uint32_t bodySocket[7] = {48, 7, 9, 0, 47, 8, 10};   // index = id - 55: right foot / lower leg / upper leg, 58 unused, left ones
+        const uint32_t bodyId = bodySocket[own - 55];
+        const uint16_t socket = bodyId && bodyId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[bodyId] : 0xffff;
+        if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) {
+            Log("collection piece %s race %u: removed (no body socket %u)", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(bodyId));
+            piece->DetachFromParent();
+            continue;
+        }
+        const C3Vector zero(0.f, 0.f, 0.f);
+        // the socket's bone is often a helper child of the real foot / knee / hip bone with the same pivot but its own orientation
+        // (Void Elf: 223 under 22): the skinned parent is the one the body follows, so seat on that
+        uint32_t bone = data->m_attachments[socket].m_bone;
+        const auto& helper = data->m_bones[bone];
+        if (helper.m_parentIndex < data->m_bones.m_count) {
+            const auto& up = data->m_bones[helper.m_parentIndex].m_pivot;
+            if (std::fabs(up.x - helper.m_pivot.x) + std::fabs(up.y - helper.m_pivot.y) + std::fabs(up.z - helper.m_pivot.z) < 0.001f) bone = helper.m_parentIndex;
+        }
+        const bool fitted = piece->SetAttachmentFrame(bone, zero, 1.f);
+        Log("collection piece %s race %u: id %u on socket %u bone %u %s", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID),
+            unsigned(own), unsigned(bodyId), unsigned(bone), fitted ? "fitted" : "already fitted");
     }
     for (CM2Model* piece = parent->m_attachList, *next = nullptr; piece; piece = next) {
         next = piece->m_attachNext;
         const uint32_t id = piece->m_attachmentId;
         if (id != 7 && id != 8 && id != 9 && id != 10 && id != 53) continue;
-        // Native skeletons draw legs and gloves with body geometry; a retail collection piece on 53 floats by the neck there.
-        if (id == 53 && IsCollectionPiece(piece) && !RetailRaceMapped(character->m_data.m_preferences.m_raceID)) {
-            Log("lower attachment %u race %u: collection piece %s removed", id, unsigned(character->m_data.m_preferences.m_raceID),
-                piece->m_shared->m_fileName);
-            piece->DetachFromParent();
-            continue;
-        }
         const uint16_t socket = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
         // A model without that socket (the Void Elf has no hip sockets) leaves the piece at the origin, floating by the head: drop it.
         if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) {
@@ -1217,6 +1242,9 @@ void FitLowerAttachments(CCharacterComponent* character) {
             unsigned(attachment.m_bone), scale, fitted ? "fitted" : "no socket");
     }
 }
+
+// Snagtooth (race 94) helmets are worn x1.5 by the model itself: its helm socket hangs on a bone with a fixed 1.5 scale
+// (snagtooth/sockets.py). A client refit here was lost whenever the helmet re-attached and never ran on the character screen.
 
 void RetailRaceKyrianShoulders(CCharacterComponent* character) {
     FitKyrianShoulders(character);
@@ -1250,14 +1278,33 @@ void RetailRaceDuplicateCollections(CM2Model* source, CM2Model* target) {
             copy->WaitForLoad("Retail clothing preview");
             if (original->m_attachmentId == CollectionSocket && original->HasSkinParent(source)) {
                 if (!copy->SetSkinParent(target)) Log("preview collection bind failed: %s", copy->m_shared->m_fileName);
-            } else copy->CopyAttachmentFrameFrom(original);
+            } else Log("preview frame copy %s: %s", copy->m_shared->m_fileName, copy->CopyAttachmentFrameFrom(original) ? "copied" : "none");
         }
     }
 }
 
+// A custom race above 31 has no bit in HelmetGeosetVisData: it hides like the classic race it is a variant of, i.e. the
+// same helmet prefix and that race's name in its file string (Undead Gnome "Gn"/GnomeUndead -> Gnome). Placeholder
+// prefixes (Qiraji "Gn") do not match, so creature bodies keep their head geosets.
+static uint32_t PrefixHelmetRace(uint32_t race) {
+    const ChrRacesRec* rec = g_chrRacesDB.GetRecord(race);
+    if (!rec || !rec->m_clientPrefix || !rec->m_clientFileString) return 0;
+    std::string file = rec->m_clientFileString;
+    for (char& c : file) c = char(tolower(uint8_t(c)));
+    for (uint32_t classic = 1; classic <= 11; classic++) {
+        const ChrRacesRec* other = g_chrRacesDB.GetRecord(classic);
+        if (!other || !other->m_clientFileString || _stricmp(other->m_clientPrefix, rec->m_clientPrefix) != 0) continue;
+        std::string name = other->m_clientFileString;
+        for (char& c : name) c = char(tolower(uint8_t(c)));
+        if (file.find(name) != std::string::npos) return classic;
+    }
+    return 0;
+}
+
 uint32_t RetailRaceHelmetMask(uint32_t race) {
     const uint32_t retail = RetailRaceId(race);
-    const uint32_t donor = retail ? Retail::HelmetMaskRace(retail) : race;
+    uint32_t donor = retail ? Retail::HelmetMaskRace(retail) : race;
+    if (!retail && donor >= 32) donor = PrefixHelmetRace(race);
     return donor && donor < 32 ? uint32_t{1} << donor : 0;
 }
 
@@ -1765,6 +1812,11 @@ void BodyShapeCreateFooter(CDataStore* packet, bool always) {
     CharacterBodyShape::WritePayload(payload, wire);
     for (uint8_t byte : payload) packet->Put(byte);
     for (uint32_t shift = 0; shift < 32; shift += 8) packet->Put(static_cast<uint8_t>(CharacterBodyShape::FooterMagic >> shift));
+}
+
+void RetailRaceApplyGhost(CCharacterComponent* character) {
+    if (!character || character->m_data.m_preferences.m_raceID != 118) return;
+    if (CM2Model* model = character->m_data.m_model) model->m_ghostFx = true;
 }
 
 void RetailRaceBindOwner(CCharacterComponent* character, CGUnit_C* owner) {
@@ -2278,6 +2330,7 @@ bool RetailRaceLegArmorHidden(CCharacterComponent*) { return false; }
 void RetailRaceDuplicateCollections(CM2Model*, CM2Model*) {}
 float RetailRacePreviewScale(uint32_t) { return 1.0f; }
 void RetailRaceBindOwner(CCharacterComponent*, CGUnit_C*) {}
+void RetailRaceApplyGhost(CCharacterComponent*) {}
 bool RetailRaceEyeLightning(CCharacterComponent*) { return false; }
 void RetailRaceEyeLightning(CCharacterComponent*, bool) {}
 void RetailRaceCreateEyeEffects(CDataStore*) {}

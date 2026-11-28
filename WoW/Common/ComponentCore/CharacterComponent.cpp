@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <windows.h>
 #include "Engine/Source/Model2/EsteriaHooks.h"
 #include "CoA/Source/Modules/EsteriaRaces.h"
 #include <cstddef>
@@ -61,6 +63,8 @@
 #if defined(WOWDECOMP_RETAIL_ASSETS)
 #include "Engine/Source/Retail/CascSource.h"
 #include "Engine/Source/Retail/RetailModel.h"
+#include "Engine/Source/Retail/MountOverrides.h"
+#include "Engine/Source/BlizzardCore/Source/System/Log/Log.h"
 #endif
 
 // STATIC: 0x009F6A00
@@ -1876,7 +1880,7 @@ void CCharacterComponent::SetHairColor(int32_t hairColorID, bool loadHair, const
     this->m_data.m_preferences.m_hairColorId = hairColorID;
     ChrRacesRec* raceRec = g_chrRacesDB.GetRecord(this->m_data.m_preferences.m_raceID);
 
-    if (!this->m_data.m_preferences.m_sexID && !this->m_data.m_preferences.m_hairStyleId && (raceRec->m_flags & 0x8)) {
+    if (!this->m_data.m_preferences.m_sexID && !this->m_data.m_preferences.m_hairStyleId && raceRec && (raceRec->m_flags & 0x8)) {
         this->ReplaceHairTexture(1, debug);
     }
 
@@ -3594,7 +3598,19 @@ void CCharacterComponent::GeosRenderPrep() {
         if (this->m_itemDisplayID[ITEMSLOT_BOOTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_BOOTS], &rec) && rec.m_geosetGroup[0]) {
             this->m_data.m_model->SetGeometryVisible(501, 599, 0);
             this->m_data.m_model->SetGeometryVisible(901, 901, 1);
-            this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[0] + 501, rec.m_geosetGroup[0] + 501, 1);
+            // CoA: custom race models often lack the tall-boot meshes (504+); showing a missing mesh hides the legs. Fall back to the nearest one the model has.
+            uint32_t bootId = rec.m_geosetGroup[0] + 501;
+            CM2Model* bootModel = this->m_data.m_model;
+            if ((bootModel->m_fFlags & 1) && bootModel->m_shared && bootModel->m_shared->m_skinData) {
+                M2SkinProfile* bootSkin = bootModel->m_shared->m_skinData;
+                while (bootId > 501) {
+                    bool found = false;
+                    for (uint32_t i = 0; i < bootSkin->m_skinSections.m_count && !found; i++) found = (bootSkin->m_skinSections[i].m_skinSectionId & 0xFFFF) == bootId;
+                    if (found) break;
+                    bootId--;
+                }
+            }
+            this->m_data.m_model->SetGeometryVisible(bootId, bootId, 1);
         } else if (this->m_itemDisplayID[ITEMSLOT_PANTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_PANTS], &rec) && rec.m_geosetGroup[1] && !(this->m_flags & 0x20)) {
             this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[1] + 901, rec.m_geosetGroup[1] + 901, 1);
         } else {
@@ -5040,6 +5056,18 @@ void CCharacterComponent::ProcessFinishedRequest() {
 
     this->UpdateSections();
     RetailRaceBody(this);
+    // Dev Menu baking: name the texture dumped for this request after the look it shows
+    if (this->m_request && GetFileAttributesA("C:/CoA-Build/bake/dump/on") != INVALID_FILE_ATTRIBUTES) {
+        char from[128], to[256];
+        std::snprintf(from, sizeof(from), "C:/CoA-Build/bake/dump/req_%p.raw", static_cast<void*>(this->m_request));
+        const auto& pr = this->m_data.m_preferences;
+        int n = std::snprintf(to, sizeof(to), "C:/CoA-Build/bake/dump/look_%u_%u_%u_%u_%u_%u_%u", pr.m_raceID, pr.m_sexID,
+            pr.m_skinID, pr.m_faceId, pr.m_hairStyleId, pr.m_hairColorId, pr.m_facialHairId);
+        for (uint32_t i = 0; i < 11 && n > 0 && n < int(sizeof(to)) - 12; ++i)
+            n += std::snprintf(to + n, sizeof(to) - n, "_%u", unsigned(this->m_itemDisplayID[i]));
+        std::snprintf(to + n, sizeof(to) - n, ".raw");
+        MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING);
+    }
     this->m_request->m_flags &= ~0x1;
     this->m_flags &= ~0x1;
     this->m_request = nullptr;
@@ -5065,6 +5093,16 @@ void CCharacterComponent::ProcessComponentRequest(CComponentRequest* request) {
 
     for (uint32_t i = 0; i < request->m_layerCount; i++) {
         CCharacterComponent::PasteToSection(static_cast<COMPONENT_SECTIONS>(request->m_layerSections[i]), request->m_layerTextures[i], dstMips);
+    }
+
+    // Dev Menu baking (local tool only): with C:\CoA-Buildake\dump\on present, save each composed body texture.
+    if (GetFileAttributesA("C:/CoA-Build/bake/dump/on") != INVALID_FILE_ATTRIBUTES && dstMips && dstMips->m_mip[0]) {
+        char file[128];
+        std::snprintf(file, sizeof(file), "C:/CoA-Build/bake/dump/req_%p.raw", static_cast<void*>(request));
+        if (FILE* out = std::fopen(file, "wb")) {
+            std::fwrite(dstMips->m_mip[0], 4, size_t(s_textureSize) * s_textureSize, out);
+            std::fclose(out);
+        }
     }
 
     if (request->m_format == GxTex_Dxt1) {
@@ -5227,6 +5265,7 @@ void CCharacterComponent::RenderPrepSections() {
 // VERIFY: e78118c6 manual
 // OFFSET: 0x004F1520
 bool CCharacterComponent::RenderPrep(int32_t wait) {
+    RetailRaceApplyGhost(this);
     if (this->m_data.m_flags & 0x1) {
         if (this->m_flags & 0x4) {
             this->GeosRenderPrep();
@@ -5518,6 +5557,31 @@ bool CCharacterComponent::SkinNpc(const char* debug) {
     return true;
 }
 
+#if defined(WOWDECOMP_RETAIL_ASSETS)
+// Customizable retail mounts fill character-style slots (1 skin, 6 hair ...) that have no display fields.
+const Retail::MountSkin* EsteriaMountSkin(uint32_t display) {
+    static const auto skins = []
+    {
+        std::map<uint32_t, Retail::MountSkin> result;
+        void* bytes = nullptr;
+        uint32_t size = 0;
+        const bool loaded = SFile::LoadFile("EsteriaMounts\\skins.csv", &bytes, &size, 0, nullptr);
+        bool parsed = false;
+        if (loaded)
+        {
+            if (size <= 4 * 1024 * 1024)
+                parsed = Retail::ParseMountSkins(std::string(static_cast<const char*>(bytes), size), result);
+            SFileUnloadFile(bytes);
+        }
+        if (loaded && !parsed)
+            Blizzard::Log::Printf(1, "Logs/RetailAssets.log", "Invalid mount skin catalog\n");
+        return result;
+    }();
+    const auto found = skins.find(display);
+    return found == skins.end() ? nullptr : &found->second;
+}
+#endif
+
 // VERIFY: 505c73ad manual
 // OFFSET: 0x004F20C0
 void CCharacterComponent::ReplaceMonsterSkin(CM2Model* model, const CreatureDisplayInfoRec* displayRec, const CreatureModelDataRec* modelRec) {
@@ -5545,6 +5609,30 @@ void CCharacterComponent::ReplaceMonsterSkin(CM2Model* model, const CreatureDisp
             }
         }
     }
+
+#if defined(WOWDECOMP_RETAIL_ASSETS)
+    if (const Retail::MountSkin* skin = EsteriaMountSkin(static_cast<uint32_t>(displayRec->m_id))) {
+        for (const auto& entry : skin->textures) {
+            strcpy(fileName, (std::to_string(entry.second) + ".blp").c_str());
+            CTexture* texture = TextureCreate(path, flags, &status, 0);
+
+            if (texture) {
+                model->ReplaceTexture(entry.first, texture);
+                HandleClose(reinterpret_cast<HOBJECT>(texture));
+            }
+        }
+
+        for (const auto& entry : skin->geosets) {
+            // Group 0's mesh 0 is the shared base; its 1..99 are alternative bodies (Delve vehicles).
+            model->SetGeometryVisible(entry.first ? entry.first * 100 : 1, entry.first * 100 + 99, 0);
+            model->SetGeometryVisible(entry.first * 100 + entry.second, entry.first * 100 + entry.second, 1);
+        }
+
+        if (!skin->geosets.empty()) {
+            model->OptimizeVisibleGeometry();
+        }
+    }
+#endif
 
     ReplaceParticleColor(displayRec->m_particleColorID, model);
 }
@@ -5816,7 +5904,8 @@ void CCharacterComponent::AddItemBySlot(INVENTORY_SLOTS invSlot, int32_t display
             break;
 
         case INVSLOT_BACK:
-            this->AddItem(ITEMSLOT_CAPE, displayID, itemVisual);
+            if (this->m_data.m_preferences.m_raceID != 97) // CoA: Saberon never show a cloak (looked bad on the model)
+                this->AddItem(ITEMSLOT_CAPE, displayID, itemVisual);
             break;
 
         case INVSLOT_TABARD:

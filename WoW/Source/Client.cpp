@@ -6,6 +6,8 @@
 #include "CoA/Source/Modules/Camera.h"
 #include "CoA/Source/Runtime/ClientHooks.h"
 #include "CoA/Source/Runtime/Dxvk.h"
+#include "CoA/Source/Runtime/Dlss.h"
+#include "CoA/Source/Runtime/RenderPipeline.h"
 #include "CoA/Source/Modules/RealmDataClient.h"
 #include "CoA/Source/Runtime/Lifecycle.h"
 #include <cstdio>
@@ -1132,8 +1134,8 @@ int32_t InitializeEngineCallback(const void* data, void* param) {
 
     s_cvTextureFilteringMode = CVar::Register("textureFilteringMode", "Texture filtering mode", 1, "1", CWorldParam::TextureFilteringCallback, CATEGORY_GRAPHICS, false, nullptr, false);
     s_cvarUIFaster = CVar::Register("UIFaster", "UI acceleration option", 0, "3", UIFasterCallback, CATEGORY_GRAPHICS, false, nullptr, false);
-    s_cvTextureCacheSize = CVar::Register("textureCacheSize", "Texture cache size in bytes", 1, "32", TextureCacheSizeCallback, CATEGORY_GRAPHICS, false, nullptr, false);
-    TextureSetCacheSize(s_cvTextureCacheSize->m_intValue << 20);
+    s_cvTextureCacheSize = CVar::Register("textureCacheSize", "Texture cache size in bytes", 1, "256", TextureCacheSizeCallback, CATEGORY_GRAPHICS, false, nullptr, false);
+    TextureSetCacheSize(s_cvTextureCacheSize->m_intValue << 20);   // CoA: default 256 MB (was 32), clamped to TextureCacheLimit
 
     uint32_t m2Flags = GetM2CvarFlags();
     AddConsoleDeviceDefaultCallback(SetDefaults);
@@ -1419,13 +1421,16 @@ static void OpenArchives() {
     s_archiveHandles.SetCount(512);
 
     for (uint32_t i = patches.m_files.Count(); i; i--) {
-        if (SFile::OpenArchive(patches.m_files[i - 1], priority, 0xC00, &s_archiveHandles[slot])) {
+        // CoA: in SD mode an HD archive opens below everything (priority 1), as a fallback for files SD lacks.
+        const bool fallback = CoA::RealmDataClient::SdFallbackArchive(patches.m_files[i - 1]);
+
+        if (SFile::OpenArchive(patches.m_files[i - 1], fallback ? 1 : priority, 0xC00, &s_archiveHandles[slot])) {
             if (SStrStrI(patches.m_files[i - 1], "Start.MPQ")) {
                 s_startArchivePriority = priority;
             }
 
             slot++;
-            priority++;
+            priority += fallback ? 0 : 1;
         }
     }
 
@@ -1784,6 +1789,12 @@ bool InitializeGlobal() {
     SFile::RebuildHash();
     // CoA64: load DXVK's x64 d3d9 (Vulkan) before the first archive opens -- it decides whether the HD archives load.
     CoA::DxvkClient::Preload();
+    // CoA64: with coaDlssMode != 0 (Config.wtf, already loaded by CVar::Initialize) load Streamline and hand its Vulkan
+    // requirements to DXVK before ConsoleDeviceInitialize creates the device; mode 0 loads nothing.
+    CoA::StreamlineClient::PreDevice();
+    // CoA64: the render pipeline's CVars (queued before ClientRegisterConsoleCommands registers the glue CVars); its
+    // engine hooks are installed only while coaRenderPipeline is 1.
+    CoA::RenderPipelineClient::Install();
     OpenArchives();
 
     CVar* affinity = CVar::Register("processAffinityMask", "Sets which core(s) WoW may execute on - changes require restart to take effect", 2, "0", ProcessAffinityMaskCallback, CATEGORY_DEBUG, false, nullptr, false);

@@ -38,11 +38,13 @@ namespace CoA::HeldGripClient {
             return false;
         }
 
-        if (model->IsLoaded(0, 0)) {
-            return model->HasAttachment(HeldGrip::kLink) != 0;
+        // Only the Two-Players ogre carries the held grip. Attachment 47 is the left foot on every other model, so a book or orb
+        // checked by attachment alone hung from the foot.
+        if (!HeldGrip::HeldGripModel(model->m_shared->m_fileName)) {
+            return false;
         }
 
-        return HeldGrip::HeldGripModel(model->m_shared->m_fileName);
+        return !model->IsLoaded(0, 0) || model->HasAttachment(HeldGrip::kLink) != 0;
     }
 
     GEOCOMPONENTLINKS OffHandLink(CM2Model* model, int32_t displayId) {

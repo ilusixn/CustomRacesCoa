@@ -476,10 +476,9 @@ void SetHaranirMaterials(void* character)
         KvFacelessBind(character);
         return;
     }
-    if (RaceOf(CC<unsigned>(character, 0x18)) == 79
-        || CreatureAppearance::NewPackRace(RaceOf(CC<unsigned>(character, 0x18))))
+    if (RaceOf(CC<unsigned>(character, 0x18)) == 79 || CreatureAppearance::IsPack(RaceOf(CC<unsigned>(character, 0x18))))
     {
-        KvQirajiBind(character);  // plain colour skins, from EsteriaPackSkins.bin since 1.9.9
+        KvPackBind(character);       // plain colour skins from the selection bank, armor baked on top
         return;
     }
     if (RaceOf(CC<unsigned>(character, 0x18)) == 68)

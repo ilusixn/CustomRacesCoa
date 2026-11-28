@@ -34,6 +34,8 @@ public:
     // Like Inspect, but encrypted blocks without a key are zero-filled instead of failing.
     bool ReadTable(const char* name, std::vector<uint8_t>& bytes, std::string& error);
     void ReleaseModel(const char* name);
+    // Names of the skins/animations a model published when it was Read (CoA: RetailPrefetch).
+    std::vector<std::string> Dependencies(const char* modelName);
     bool CachedSize(const char* name, uint32_t& size);
     // Locality/progress checks may use durable original size before client preparation.
     // CachedSize above remains the exact prepared size for SFile reads.
@@ -55,6 +57,12 @@ private:
 // Lazy process-wide source, configured by WOW_RETAIL_CONFIG or RetailCasc.ini in the
 // working directory. Initialization does no network IO until a Retail reference is read.
 CascSource& Source();
+
+// Not in the 3.3.5a client (Kalibros, wowdecomp Esteria): decoded CDN originals packed into MPQs by
+// Tools/RetailAssets/pack_cache.py as EsteriaRetail\<product>-<build>\<locale>\<FileDataID>.bin. SFile installs the reader.
+// Non-null size asks for metadata only. 0 absent, 1 found, -1 corrupt/unreadable.
+using PackedAssetReader = int (*)(const char*, std::vector<uint8_t>&, std::string&, uint32_t* size);
+void SetPackedAssetReader(PackedAssetReader reader);
 CascSource& SourceForPath(const char* name);
 
 }
