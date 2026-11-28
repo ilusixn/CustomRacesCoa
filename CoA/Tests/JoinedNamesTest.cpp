@@ -1,8 +1,8 @@
 #include "CoA/Source/Modules/JoinedNames.h"
 #include "CoA/Tests/TestMain.h"
 
-COA_TEST(JoinedNamesPutTheMeleeHeadFirst) {
-    CHECK(CoA::JoinedNames::Joined("Grogh", "Rogh") == "Grogh'Rogh");
+COA_TEST(JoinedNamesPutTheBodyFirst) {
+    CHECK(CoA::JoinedNames::Joined("Grogh", "Rogh") == "Grogh & Rogh");
     CHECK(CoA::JoinedNames::Joined("Grogh", "") == "Grogh");
     CHECK(CoA::JoinedNames::Joined("", "Rogh").empty());
 }

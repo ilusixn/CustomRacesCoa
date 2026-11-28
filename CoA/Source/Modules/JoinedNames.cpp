@@ -11,7 +11,7 @@ namespace CoA::JoinedNames {
             return body;
         }
 
-        return body + "'" + rider;
+        return body + " & " + rider;
     }
 
     bool RiderChanged(uint64_t body, uint64_t rider) {

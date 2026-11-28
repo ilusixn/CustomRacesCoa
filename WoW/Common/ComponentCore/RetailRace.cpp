@@ -1164,6 +1164,8 @@ void FitFacelessShoulders(CCharacterComponent* character) {
 }
 }
 
+constexpr uint32_t kKulTiranRace = 16;
+
 // Knee (7, 8), hip (9, 10) and belt buckle (53) pieces: on tall or custom skeletons they came out far above the body (Nightborne, Void
 // Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket.
 void FitLowerAttachments(CCharacterComponent* character) {
@@ -1179,6 +1181,20 @@ void FitLowerAttachments(CCharacterComponent* character) {
         Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
             unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
             any->m_shared ? any->m_shared->m_fileName : "?");
+    // CoA: the Kul Tiran body has no socket that holds a retail collection piece modelled for another race's body (the
+    // knife, chain, bracer and collar pieces floated around it); the body texture already draws that armour.
+    const uint32_t race = character->m_data.m_preferences.m_raceID;
+    for (CM2Model* piece = parent->m_attachList, *after = nullptr; piece; piece = after) {
+        after = piece->m_attachNext;
+        if (!piece->m_shared || !std::strstr(piece->m_shared->m_fileName, "collections")) continue;
+        const uint32_t id = piece->m_attachmentId;
+        const bool kulTiran = race == kKulTiranRace && id >= 52 && id <= 61;
+        const bool nativeBelt = id == 53 && !RetailRaceMapped(race);
+        if (!kulTiran && !nativeBelt) continue;
+        Log("collection piece %s race %u: removed (id %u, %s)", piece->m_shared->m_fileName, unsigned(race), unsigned(id),
+            kulTiran ? "Kul Tiran body" : "belt on a native skeleton");
+        piece->DetachFromParent();
+    }
     // Retail "collection" boot / lower-leg / upper-leg pieces are modelled in place on the skeleton and hang on attachment 55-57 (right)
     // and 59-61 (left) with a ZERO offset on the bone, as the Night Elf's own sockets do. Races whose attachment is missing or sits
     // elsewhere (Void Elf: 55 at head height) get the piece seated on the foot (47/48), knee (7/8) or hip (9/10) bone with that same
