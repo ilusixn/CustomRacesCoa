@@ -14,7 +14,7 @@ inline constexpr unsigned PackCounts[17][2][3] = {
     {{9, 5, 1}, {9, 5, 1}},   // LostOne
     {{14, 8, 1}, {14, 8, 1}},   // Snagtooth (field 1 = eye colour, snagtooth/eyes.py; hand-edited, not from pack_counts.py)
     {{8, 1, 1}, {8, 1, 1}},   // Tortollan (tsq/banks.py)
-    {{7, 1, 1}, {5, 1, 8}},   // Satyr (female glow: red, 6 colours, off - tsq/satyr_glow.py, merge.py)
+    {{5, 1, 8}, {7, 1, 1}},   // Satyr (sexes swapped 11-29: male = Nightmare body with glow red / 6 colours / off - tsq/satyr_glow.py, merge.py)
     {{7, 1, 1}, {7, 1, 1}},   // Quillboar
     {{5, 1, 1}, {18, 1, 1}},   // Murloc (96: races 30/31; tsq/murloc.py)
 };

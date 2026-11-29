@@ -459,7 +459,7 @@ namespace CreatureAppearance
         if (c[1] > 1)
             labels.push_back(fungarian || race == 92 ? "Eye Color" : "Hair Color");     // 92 Snagtooth: eye texture (snagtooth/eyes.py)
         if (c[2] > 1)
-            labels.push_back(fungarian ? "Cap / Extra / Beard" : race == 94 ? "Glow Color (Horns & Hands)" : "Features");
+            labels.push_back(fungarian ? "Cap / Extra / Beard" : race == 94 ? "Glow Color" : "Features");
         return labels;
     }
     constexpr std::array<std::array<std::array<Option, 5>, 2>, 17> MakePackOptions()

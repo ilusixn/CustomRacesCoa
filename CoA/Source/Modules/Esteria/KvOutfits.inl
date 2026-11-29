@@ -1127,6 +1127,40 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
             KvLog("native: race %u gender %u no fit map", race, gender);
         return true;      // pack race whose own texture is its armor: no armor is baked
     }
+    // CoA: our pack races' fit maps are made at up to 4x their skin's size (tsq/bodyfit.py: sharper armor) - the bank keeps the
+    // small skins and they are upscaled to the map here (the naked twin too)
+    auto upscale = [](std::vector<unsigned char> const& src, unsigned w, unsigned h, unsigned W, unsigned H)
+    {
+        std::vector<unsigned char> out(static_cast<std::size_t>(W) * H * 4);
+        for (unsigned y = 0; y < H; ++y)
+        {
+            float fy = (std::max)(0.f, (y + .5f) * h / H - .5f); unsigned y0 = (std::min)(static_cast<unsigned>(fy), h - 1), y1 = (std::min)(y0 + 1, h - 1); float ty = fy - y0;
+            for (unsigned x = 0; x < W; ++x)
+            {
+                float fx = (std::max)(0.f, (x + .5f) * w / W - .5f); unsigned x0 = (std::min)(static_cast<unsigned>(fx), w - 1), x1 = (std::min)(x0 + 1, w - 1); float tx = fx - x0;
+                for (unsigned c = 0; c < 4; ++c)
+                {
+                    float a = src[(y0 * w + x0) * 4 + c] * (1 - tx) + src[(y0 * w + x1) * 4 + c] * tx;
+                    float b = src[(y1 * w + x0) * 4 + c] * (1 - tx) + src[(y1 * w + x1) * 4 + c] * tx;
+                    out[(static_cast<std::size_t>(y) * W + x) * 4 + c] = static_cast<unsigned char>(a * (1 - ty) + b * ty + .5f);
+                }
+            }
+        }
+        return out;
+    };
+    if (skin && map && race >= 79 && race <= 96 && skin->width && skin->height && (skin->width != map->width || skin->height != map->height)
+        && map->width % skin->width == 0 && map->height % skin->height == 0 && map->width / skin->width == map->height / skin->height
+        && skin->rgba.size() == static_cast<std::size_t>(skin->width) * skin->height * 4)
+    {
+        if (nakedWidth == skin->width && nakedHeight == skin->height && nakedPixels.size() == skin->rgba.size())
+        {
+            nakedPixels = upscale(nakedPixels, nakedWidth, nakedHeight, map->width, map->height);
+            nakedWidth = map->width; nakedHeight = map->height;
+        }
+        skinCopy.rgba = upscale(skin->rgba, skin->width, skin->height, map->width, map->height);
+        skinCopy.width = map->width; skinCopy.height = map->height;
+        skin = &skinCopy;
+    }
     if (!skin || !map || skin->width != map->width || skin->height != map->height)
     {
         KvLog("native: skin %s %s, map %s", skinPath ? skinPath : "(none)", skin ? "ok" : "not in bank", map ? "ok" : "missing");
