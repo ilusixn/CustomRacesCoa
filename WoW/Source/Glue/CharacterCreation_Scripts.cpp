@@ -3,6 +3,12 @@
 #include "CharacterCreation.h"
 #include "CoA/Source/Modules/CharacterCreate.h"
 #include <cstdint>
+#include <cstring>
+#include <vector>
+#include "Engine/Source/Tempest/C44Matrix.h"
+#include "Engine/Source/Model2/M2Scene.h"
+#include "Engine/Source/Model2/M2Model.h"
+#include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/Frame/CScriptObject.h"
 #include "Engine/Source/Frame/CSimpleModel.h"
@@ -308,6 +314,53 @@ static int32_t Script_GetSelectedClass(lua_State* L) {
 static int32_t Script_CycleCharCustomization(lua_State* L) {
     // CoA: EsteriaCycle (orig table patch 0x00AC42BC): the Esteria "EA_*" commands take a string first argument.
     if (!lua_isnumber(L, 1)) {
+        // CoA: class showcase (CharacterCreate.lua): EA_ANIM <AnimationData id> plays it on the creator model and returns its
+        // length in ms, 0 when the model has no such animation, -1 while the model is still loading.
+        if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_ANIM")) {
+            CM2Model* model = CCharacterCreation::m_character ? CCharacterCreation::m_character->m_data.m_model : nullptr;
+            const uint32_t id = static_cast<uint32_t>(static_cast<int64_t>(luaL_checknumber(L, 2)));
+            double duration = -1;
+            if (model && (model->m_fFlags & 1)) {
+                duration = 0;
+                M2Data* data = model->m_shared->m_data;
+                const uint16_t index = model->HasSequence(id) ? model->FindSequenceIndex(data, id, 0) : 0xFFFF;
+                if (index < data->m_sequences.m_count) {
+                    duration = data->m_sequences[index].m_duration;
+                    model->SetBoneSequence(0xFFFFFFFF, id, 0, 0, 1.0f, 1, 1);
+                }
+            }
+            lua_pushnumber(L, duration);
+            return 1;
+        }
+        // CoA: class showcase spell visuals: EA_FX <SpellVisualEffectName id> <attachment id> attaches that effect model to the
+        // creator model (as the character select does); EA_FX 0 removes every one attached so far.
+        if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_FX")) {
+            static std::vector<CM2Model*> effects;
+            const int32_t id = static_cast<int32_t>(luaL_checknumber(L, 2));
+            if (!id) {
+                for (CM2Model* effect : effects) {
+                    effect->DetachFromParent();
+                    effect->Release();
+                }
+                effects.clear();
+                return 0;
+            }
+            CM2Model* model = CCharacterCreation::m_character ? CCharacterCreation::m_character->m_data.m_model : nullptr;
+            const uint32_t attach = static_cast<uint32_t>(luaL_checknumber(L, 3));
+            SpellVisualEffectNameRec* rec = g_spellVisualEffectNameDB.GetRecord(id);
+            if (!model || !rec || !model->HasAttachment(attach))
+                return 0;
+            CM2Model* effect = CCharacterCreation::m_charCustomizeFrame->GetScene()->CreateModel(rec->m_fileName, 0);
+            if (!effect)
+                return 0;
+            C44Matrix matrix;
+            matrix.Scale(rec->m_scale > 0 ? rec->m_scale : 1.0f);
+            effect->m_fFlags |= 0x8000;
+            effect->m_worldTransform = matrix;
+            effect->AttachToParent(model, attach, nullptr, 0);
+            effects.push_back(effect);      // our reference: released by EA_FX 0
+            return 0;
+        }
         return CoA::Esteria::Cycle(L);
     }
 

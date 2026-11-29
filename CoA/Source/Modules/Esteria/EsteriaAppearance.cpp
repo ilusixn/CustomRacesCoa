@@ -30,7 +30,6 @@ unsigned RaceOf(unsigned race)
         case 112: return 73; // Hozen (Alliance; id 112 so the 32-bit race masks wrap to Kul Tiran)
         case 110: return 74; // Vorkai (Alliance; id 110 wraps to High Elf)
         case 106: return 75; // Mantid (Horde; id 106 wraps to Blood Elf)
-        case 109: return 76; // Ethereal (Alliance; id 109 wraps to Worgen)
         case 90: return 77;  // Banshee (Horde)
         case 87: return 78;  // Faceless One (Horde)
         case 88: return 79;  // Qiraji (Horde)
@@ -50,6 +49,8 @@ unsigned RaceOf(unsigned race)
         case 126: return 93; // Tortollan (Alliance; wraps to Murloc 30) - ProfessionCraft pack (Brad), C:/CoA-Build/tsq
         case 117: return 94; // Satyr (Horde; wraps to Naga 21)
         case 108: return 95; // Quillboar (Horde; wraps to Zandalari 12)
+        case 30:
+        case 31: return 96;  // Murloc (Alliance / Horde): pack race for the armor fit maps (C:/CoA-Build/tsq/murloc.py)
         case 104: return 65; // Slime Giant (Horde; id 104 wraps to Troll)
         case 101: return 61; // Venthyr (Horde; id 101 so the 32-bit race masks wrap to Undead)
         case 107: return 60; // Kyrian (Alliance; id 107 so the 32-bit race masks wrap to Draenei)
@@ -1395,6 +1396,7 @@ namespace
         static auto const tortollan = ReadSelections(L"EsteriaTortollan.bin");
         static auto const satyr = ReadSelections(L"EsteriaSatyr.bin");
         static auto const quillboar = ReadSelections(L"EsteriaQuillboar.bin");
+        static auto const murloc = ReadSelections(L"EsteriaMurloc.bin");
         switch (race)
         {
             case 54: return naga;
@@ -1433,6 +1435,7 @@ namespace
             case 93: return tortollan;
             case 94: return satyr;
             case 95: return quillboar;
+            case 96: return murloc;
             case 66: return tarasek;
             case 69:
             case 70: return drakonid;
@@ -1481,6 +1484,7 @@ namespace
             case 93: return L"EsteriaTortollanTextures.bin";
             case 94: return L"EsteriaSatyrTextures.bin";
             case 95: return L"EsteriaQuillboarTextures.bin";
+            case 96: return L"EsteriaMurlocTextures.bin";
             case 66: return L"EsteriaTarasekTextures.bin";
             case 69:
             case 70: return L"EsteriaDrakonidTextures.bin";
@@ -1529,6 +1533,7 @@ namespace
             case 93: return "Tortollan";
             case 94: return "Satyr";
             case 95: return "Quillboar";
+            case 96: return "Murloc";
             default: return "Haranir";
         }
     }

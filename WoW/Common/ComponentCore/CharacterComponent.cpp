@@ -3579,15 +3579,27 @@ void CCharacterComponent::GeosRenderPrep() {
     bool robe = false;
     bool dress = false;
     bool tabard = false;
+    // CoA: models without the robe skirt mesh (13xx, e.g. Tuskarr) lost their ankles under a robe: the boot / ankle group was hidden for a
+    // skirt that does not exist. Such a model keeps its boots and legs; the robe still paints the body texture.
+    auto hasGeoset = [this](uint32_t id) {
+        CM2Model* m = this->m_data.m_model;
+        if (!((m->m_fFlags & 1) && m->m_shared && m->m_shared->m_skinData))
+            return true;
+        M2SkinProfile* skin = m->m_shared->m_skinData;
+        for (uint32_t i = 0; i < skin->m_skinSections.m_count; i++)
+            if ((skin->m_skinSections[i].m_skinSectionId & 0xFFFF) == id)
+                return true;
+        return false;
+    };
 
-    if (this->m_itemDisplayID[ITEMSLOT_CHEST] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_CHEST], &rec) && rec.m_geosetGroup[2]) {
+    if (this->m_itemDisplayID[ITEMSLOT_CHEST] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_CHEST], &rec) && rec.m_geosetGroup[2] && hasGeoset(rec.m_geosetGroup[2] + 1301)) {
         this->m_data.m_model->SetGeometryVisible(501, 599, 0);
         this->m_data.m_model->SetGeometryVisible(902, 999, 0);
         this->m_data.m_model->SetGeometryVisible(1100, 1199, 0);
         this->m_data.m_model->SetGeometryVisible(1300, 1399, 0);
         this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[2] + 1301, rec.m_geosetGroup[2] + 1301, 1);
         robe = true;
-    } else if (this->m_itemDisplayID[ITEMSLOT_PANTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_PANTS], &rec) && rec.m_geosetGroup[2] && !(this->m_flags & 0x20)) {
+    } else if (this->m_itemDisplayID[ITEMSLOT_PANTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_PANTS], &rec) && rec.m_geosetGroup[2] && !(this->m_flags & 0x20) && hasGeoset(rec.m_geosetGroup[2] + 1301)) {
         this->m_data.m_model->SetGeometryVisible(501, 599, 0);
         this->m_data.m_model->SetGeometryVisible(902, 999, 0);
         this->m_data.m_model->SetGeometryVisible(1100, 1199, 0);
@@ -3654,6 +3666,13 @@ void CCharacterComponent::GeosRenderPrep() {
     if (this->m_itemDisplayID[ITEMSLOT_BELT] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_BELT], &rec) && rec.m_geosetGroup[0]) {
         this->m_data.m_model->SetGeometryVisible(1800, 1899, 0);
         this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[0] + 1801, rec.m_geosetGroup[0] + 1801, 1);
+    }
+
+    // CoA: the Murloc male (WhimPlayer, races 30/31) wears armour in its mesh (geosets 1-4, the "Hair Style" choices); real chest,
+    // shoulder or leg armour replaces it, so only the equipped gear shows
+    if ((this->m_data.m_preferences.m_raceID == 30 || this->m_data.m_preferences.m_raceID == 31) && this->m_data.m_preferences.m_sexID == 0
+        && (this->m_itemDisplayID[ITEMSLOT_CHEST] || this->m_itemDisplayID[ITEMSLOT_SHOULDER] || this->m_itemDisplayID[ITEMSLOT_PANTS])) {
+        this->m_data.m_model->SetGeometryVisible(1, 99, 0);
     }
 
     RetailRaceEquipment(this);
