@@ -1034,7 +1034,7 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
     if (race >= 93 && race <= 96)      // CoA diag: TSQ / Murloc armor reported missing in the world
     {
         static std::unordered_map<void*, unsigned> seen;
-        unsigned key = (worn ? 1u : 0u) | (CC<unsigned>(character, 0x428 + 3 * 4) << 1);
+        unsigned key = ((worn ? 1u : 0u) | (CC<unsigned>(character, 0x428 + 3 * 4) << 1)) * 131u + race;      // per race: the creator reuses the component
         if (seen[character] != key + 1)
         {
             seen[character] = key + 1;
@@ -1122,7 +1122,11 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
         return true; // the plain colour skin the selection bound stays
     }
     if (!map && race >= 79 && race <= 96)
+    {
+        if (race >= 93)
+            KvLog("native: race %u gender %u no fit map", race, gender);
         return true;      // pack race whose own texture is its armor: no armor is baked
+    }
     if (!skin || !map || skin->width != map->width || skin->height != map->height)
     {
         KvLog("native: skin %s %s, map %s", skinPath ? skinPath : "(none)", skin ? "ok" : "not in bank", map ? "ok" : "missing");

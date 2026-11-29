@@ -7,6 +7,8 @@
 #include <vector>
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Model2/M2Scene.h"
+#include "WoW/Source/DB/Rec/SpellVisualKitRec.h"
+#include "WoW/Source/DB/Rec/SpellVisualEffectNameRec.h"
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Shared.h"
 #include "Engine/Source/BlizzardCore/SFile2-Core.h"
@@ -334,6 +336,33 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
         }
         // CoA: class showcase spell visuals: EA_FX <SpellVisualEffectName id> <attachment id> attaches that effect model to the
         // creator model (as the character select does); EA_FX 0 removes every one attached so far.
+        // EA_KIT <SpellVisualKit id>: attaches every effect of that kit where the character select would (hands / head / chest /
+        // base / breath / specials; a model without the spell hand sockets takes its hand attachments) and returns the kit's animation.
+        if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_KIT")) {
+            SpellVisualKitRec* kit = g_spellVisualKitDB.GetRecord(static_cast<int32_t>(luaL_checknumber(L, 2)));
+            if (!kit) {
+                lua_pushnumber(L, -1);
+                return 1;
+            }
+            CM2Model* model = CCharacterCreation::m_character ? CCharacterCreation::m_character->m_data.m_model : nullptr;
+            const struct { int32_t effect; uint32_t attach, fallback; } slots[] = {
+                {kit->m_headEffect, 20, 11}, {kit->m_chestEffect, 34, 15}, {kit->m_baseEffect, 19, 0}, {kit->m_leftHandEffect, 21, 2},
+                {kit->m_rightHandEffect, 22, 1}, {kit->m_breathEffect, 17, 11}, {kit->m_specialEffect[0], 23, 23},
+                {kit->m_specialEffect[1], 24, 24}, {kit->m_specialEffect[2], 25, 25}};
+            for (auto const& slot : slots) {
+                if (slot.effect <= 0 || !model)
+                    continue;
+                lua_pushstring(L, "EA_FX");
+                lua_replace(L, 1);
+                lua_settop(L, 1);
+                lua_pushnumber(L, slot.effect);
+                lua_pushnumber(L, model->HasAttachment(slot.attach) ? slot.attach : slot.fallback);
+                Script_CycleCharCustomization(L);
+            }
+            lua_settop(L, 0);
+            lua_pushnumber(L, kit->m_animID);
+            return 1;
+        }
         if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_FX")) {
             static std::vector<CM2Model*> effects;
             const int32_t id = static_cast<int32_t>(luaL_checknumber(L, 2));
