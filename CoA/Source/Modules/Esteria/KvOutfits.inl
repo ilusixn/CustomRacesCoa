@@ -116,7 +116,7 @@ KvBodySkin const* KvSkin(char const* path)
     if (!loaded)
     {
         loaded = true;
-        for (wchar_t const* bank : {L"EsteriaKvSkins.bin", L"EsteriaPackSkins.bin", L"EsteriaSnagtoothSkins.bin", L"EsteriaTsqSkins.bin", L"EsteriaMurlocSkins.bin"})      // the pack races' skins sit in their own bank
+        for (wchar_t const* bank : {L"EsteriaKvSkins.bin", L"EsteriaPackSkins.bin", L"EsteriaSnagtoothSkins.bin", L"EsteriaTsqSkins.bin", L"EsteriaMurlocSkins.bin", L"EsteriaHarpySkins.bin"})      // the pack races' skins sit in their own bank
         {
             FILE* file = CatalogFile(bank);
             unsigned head[2]{};
@@ -1019,7 +1019,9 @@ void KvRetire(std::shared_ptr<void> texture)
 
 bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned markings, bool singleBody)
 {
-    if (RaceOf(CC<unsigned>(character, 0x18)) != race)
+    // CoA: 130 = the Harpy (CoA race 56; Esteria's own id 56 is the Vrykul, so she takes a free id for her fit map 130-0)
+    unsigned const own = race == 130 ? (CC<unsigned>(character, 0x18) == 56 ? 130u : 0u) : RaceOf(CC<unsigned>(character, 0x18));
+    if (own != race)
         return true;
     void* instance = CC<void*>(character, 0x38);
     unsigned gender = singleBody ? 0u : CC<unsigned>(character, 0x1C);
@@ -1045,6 +1047,12 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
     unsigned skinValue = fields[0] % skinCount;
     char const* skinPath = nullptr;
     unsigned eyeValue = race == 84 ? fields[1] % CreatureAppearance::PackCounts[4][gender & 1][1] : 0;
+    char harpySkin[48]{};
+    if (race == 130)      // CoA Harpy: her CharSections skin colour + face (tsq/harpy_skins.py), bank key = this BLP path
+    {
+        sprintf_s(harpySkin, "Character\\Harpy\\Female\\HarpyBody%u.blp", skinValue);
+        skinPath = harpySkin;
+    }
     if (race == 84)      // Fungarian: the glowing-eye colour has its own skin variants
         for (auto const& record : RetailSelections(race))
             if (record.gender == gender && record.kind == 1 && record.target == 11 && record.choices[0] == (skinValue << 16)
@@ -1060,6 +1068,13 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
         {
             skinPath = record.path;
             break;
+        }
+    // CoA: Quillboar / Murloc spikes and decorations are drawn with texture type 12 (tsq/plain12.py): the plain skin, never armored
+    if (skinPath && (race == 95 || race == 96))
+        if (void* plain = N_4E8D30(skinPath, nullptr))
+        {
+            N_825260(instance, 12, plain);
+            N_47BF30(plain);
         }
     // pack races: the body skin with its painted-on gear inpainted, laid under the armor (copied: the skin cache may be cleared by the next lookup)
     std::vector<unsigned char> nakedPixels;
@@ -1087,6 +1102,12 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
             KvRetire(old->second.second);
             kvNative.erase(old);
         }
+        if (race == 130 && skinPath)      // CoA Harpy: nothing worn - her plain skin on the type-11 body
+            if (void* plain = N_4E8D30(skinPath, nullptr))
+            {
+                N_825260(instance, 11, plain);
+                N_47BF30(plain);
+            }
         if (race == 77 || race == 78)
         {
             // pack races: bind the plain skin / face / hair ourselves on every refresh, the selection pass alone left them unbound in the world
@@ -1234,7 +1255,7 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
         return true;
     }
     std::vector<unsigned char> body(skin->rgba);
-    if (worn && (race == 76 || race == 77 || race == 78))
+    if (worn && (race == 76 || race == 77 || race == 78) && !map->fine)      // CoA: a v2 (fine) map crashed here (Faceless 78-0): it takes the filtered path
     {
         // the Ethereal's atlas is only 1:1 with its texture: no smoothing, sharp pixels
         for (unsigned i = 0; i < map->width * map->height; ++i)
@@ -1373,6 +1394,9 @@ bool KvMantidBind(void* character) { return KvNativeBind(character, 75, 8, 0, tr
 bool KvEtherealBind(void* character) { return KvNativeBind(character, 76, 8, 0, true); }
 bool KvBansheeBind(void* character) { return KvNativeBind(character, 77, 6, 0, true); }      
 bool KvFacelessBind(void* character) { return KvNativeBind(character, 78, 9, 0, true); }
+// CoA (user 11-30): the Harpy (race 56) wears armor through a fit map like the pack races (her model's body is type 11, harpy_skins.py)
+bool KvHarpyBind(void* character) { return KvNativeBind(character, 130, 7, 0, true); }
+
 bool KvPackBind(void* character)
 {
     unsigned race = RaceOf(CC<unsigned>(character, 0x18));

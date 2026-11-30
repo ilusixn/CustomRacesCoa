@@ -132,13 +132,13 @@ void CharacterSelectionDisplay::SetCharacterFacing(float rotation) {
     if (display.m_component->m_data.m_model) {
         C3Vector position(0.0f, 0.0f, 0.0f);
         display.m_component->m_data.m_model->SetWorldTransform(position, rotation,
-            RetailRacePreviewScale(display.m_characterInfo.m_raceID));
+            RetailRacePreviewScale(display.m_characterInfo.m_raceID, display.m_characterInfo.m_sexID));
     }
 
     if (m_formMirror && m_formMirror->m_data.m_model) {
         C3Vector position(0.0f, 0.0f, 0.0f);
         FormMirrorOffset(position.x, position.y);
         m_formMirror->m_data.m_model->SetWorldTransform(position, rotation,
-            RetailRacePreviewScale(display.m_characterInfo.m_raceID));
+            RetailRacePreviewScale(display.m_characterInfo.m_raceID, display.m_characterInfo.m_sexID));
     }
 }

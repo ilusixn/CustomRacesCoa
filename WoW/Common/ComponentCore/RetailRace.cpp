@@ -1269,6 +1269,55 @@ float RetailRacePreviewScale(uint32_t race) {
     }
 }
 
+// CoA (user 11-30): in the creator / character screen no race stands taller than the Tauren male (2.38 units with its default
+// geosets): measured per race and sex by tsq/heights (default geosets, bind pose), floor .45; the in-game scale is untouched.
+static float CreatorFitScale(uint32_t race, uint32_t sex) {
+    switch (race) {
+    case 12: return sex ? 0.862f : 0.810f;
+    case 13: return sex ? 0.812f : 0.741f;
+    case 16: return sex ? 1.000f : 0.915f;
+    case 18: return sex ? 0.516f : 0.516f;
+    case 22: return sex ? 1.000f : 0.926f;
+    case 24: return sex ? 0.838f : 0.838f;
+    case 25: return sex ? 0.847f : 0.847f;
+    case 28: return sex ? 1.000f : 0.847f;
+    case 35: return sex ? 0.516f : 0.474f;
+    case 38: return sex ? 0.516f : 0.516f;
+    case 40: return sex ? 0.838f : 0.838f;
+    case 42: return sex ? 0.514f : 0.514f;
+    case 43: return sex ? 0.847f : 0.847f;
+    case 44: return sex ? 1.000f : 0.847f;
+    case 45: return sex ? 1.000f : 0.847f;
+    case 47: return sex ? 1.000f : 0.758f;
+    case 53: return sex ? 0.804f : 0.804f;
+    case 66: return sex ? 0.853f : 0.746f;
+    case 75: return sex ? 0.728f : 0.728f;
+    case 78: return sex ? 0.844f : 0.908f;
+    case 79: return sex ? 1.000f : 0.818f;
+    case 82: return sex ? 0.847f : 0.912f;
+    case 85: return sex ? 0.804f : 0.778f;
+    case 87: return sex ? 0.512f : 0.512f;
+    case 90: return sex ? 0.706f : 0.706f;
+    case 91: return sex ? 0.937f : 0.895f;
+    case 97: return sex ? 0.881f : 0.881f;
+    case 98: return sex ? 0.937f : 0.937f;
+    case 99: return sex ? 1.000f : 0.829f;
+    case 100: return sex ? 0.937f : 0.937f;
+    case 101: return sex ? 0.450f : 0.450f;
+    case 102: return sex ? 0.728f : 0.728f;
+    case 104: return sex ? 0.898f : 0.898f;
+    case 106: return sex ? 0.872f : 0.872f;
+    case 107: return sex ? 0.564f : 0.564f;
+    case 109: return sex ? 0.902f : 0.902f;
+    case 110: return sex ? 0.948f : 0.891f;
+    default: return 1.0f;
+    }
+}
+
+float RetailRacePreviewScale(uint32_t race, uint32_t sex) {
+    return std::min(RetailRacePreviewScale(race), CreatorFitScale(race, sex));
+}
+
 void RetailRaceDuplicateCollections(CM2Model* source, CM2Model* target) {
     if (!source || !target || source == target) return;
     target->WaitForLoad("Retail character preview");
@@ -2329,6 +2378,7 @@ void RetailRaceForget(CCharacterComponent*) {}
 bool RetailRaceLegArmorHidden(CCharacterComponent*) { return false; }
 void RetailRaceDuplicateCollections(CM2Model*, CM2Model*) {}
 float RetailRacePreviewScale(uint32_t) { return 1.0f; }
+float RetailRacePreviewScale(uint32_t, uint32_t) { return 1.0f; }
 void RetailRaceBindOwner(CCharacterComponent*, CGUnit_C*) {}
 void RetailRaceApplyGhost(CCharacterComponent*) {}
 bool RetailRaceEyeLightning(CCharacterComponent*) { return false; }

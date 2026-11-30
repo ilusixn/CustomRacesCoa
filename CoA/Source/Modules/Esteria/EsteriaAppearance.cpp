@@ -365,10 +365,14 @@ void EsteriaSkin(void* modelPointer)
     }
 }
 
+namespace { bool KvHarpyBind(void* character); }      // KvOutfits.inl
+
 void EsteriaGeometry(void* character)
 {
     if (!character)
         return;
+    if (CC<unsigned>(character, 0x18) == 56)      // CoA Harpy: armor baked through her fit map (user 11-30)
+        KvHarpyBind(character);
     UpdateCosmeticWing(character);
     // CoA: boots swap the shin/foot geoset group for numbers Mechagnome (67) and Naga (21) do not have, so the legs vanish
     // (Naga: a boot piece lands on the head). Hide the feet slot display for them so nothing is applied.

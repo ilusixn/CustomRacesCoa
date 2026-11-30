@@ -29,6 +29,7 @@ bool RetailRaceHidesArmor(CCharacterComponent* character);
 bool RetailRaceActive(CCharacterComponent* character);
 void RetailRaceDuplicateCollections(CM2Model* source, CM2Model* target);
 float RetailRacePreviewScale(uint32_t race);
+float RetailRacePreviewScale(uint32_t race, uint32_t sex);      // capped at the Tauren male's creator height
 
 // True if the race/sex is mapped and its Retail tables loaded.
 bool RetailRaceOwns(uint32_t race, uint32_t sex);

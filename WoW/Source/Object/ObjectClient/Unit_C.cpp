@@ -4141,7 +4141,7 @@ namespace KyrianFlightAnimation {
 
 bool CGUnit_C::UsesNativeKyrianFlightModel(CM2Model* model) const {
     CM2Model* body = this->GetObjectModel();
-    return (this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 107 && // Kyrian
+    return (this->m_obj->m_type & TYPE_PLAYER) && (this->m_unit->m_unitFieldBytes0[0] == 107 || this->m_unit->m_unitFieldBytes0[0] == 56) && // Kyrian, Harpy (user 11-30: her wing-flap Fly loops)
         this->m_unit->m_unitFieldDisplayid == this->m_unit->m_unitFieldNativedisplayid &&
         !this->IsMounted() && !(this->m_vehiclePassenger && this->m_vehiclePassenger->m_state) &&
         body && (!model || model == body) && body->IsLoaded(0, 0);
