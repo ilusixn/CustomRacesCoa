@@ -1264,7 +1264,7 @@ float RetailRacePreviewScale(uint32_t race) {
     case 107: return .6f;                   // Kyrian
     case 101: return .7f;                   // Venthyr
     case 87: return .7f;                    // Faceless One
-    case 56: case 57: return .55f;          // Vrykul
+    // CoA: no 56/57 here - Esteria's Vrykul ids are our Harpy / Alpha Goblin (were shown at 55%); CreatorFitScale caps big races
     default: return Retail::Centaur::Race(race) ? .55f : 1.0f;
     }
 }
