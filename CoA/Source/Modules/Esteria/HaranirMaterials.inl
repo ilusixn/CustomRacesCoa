@@ -14,7 +14,8 @@ struct HaranirImages
 
 void KvLog(char const* format, ...);
 
-std::unordered_map<void*, HaranirImages> haranirImages;
+// Never destroyed: at exit the engine's textures are gone before these would release theirs (crash on quit).
+auto& haranirImages = *new std::unordered_map<void*, HaranirImages>();
 
 bool WriteHaranirBlp(std::string const& relative, std::vector<unsigned char> pixels,
     unsigned width, unsigned height, bool indexed, bool preserveAlpha = false)

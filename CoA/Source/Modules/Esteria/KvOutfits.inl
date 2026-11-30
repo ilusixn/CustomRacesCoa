@@ -47,7 +47,8 @@ struct KvOutfit
     unsigned leg[4]{};
 };
 
-std::unordered_map<void*, KvOutfit> kvOutfits;
+// Never destroyed: at exit the engine's textures are gone before these would release theirs (crash on quit).
+auto& kvOutfits = *new std::unordered_map<void*, KvOutfit>();
 
 struct KvBodySkin
 {
@@ -727,8 +728,8 @@ bool KvBindOutfit(void* character)
 
 // Slime Giant (Esteria id 65): like Esteria, worn armor is a clothing overlay on the skeleton (slime_clothing.py, geoset 6901, texture
 // type 14) whose UVs lie in the arms / torso sections of the equipment atlas; the bare colour skin stays on texture type 11.
-std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>> kvSlime;
-std::unordered_map<void*, std::shared_ptr<void>> kvSlimeCloth;
+auto& kvSlime = *new std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>>();  // never destroyed, as kvOutfits
+auto& kvSlimeCloth = *new std::unordered_map<void*, std::shared_ptr<void>>();
 
 bool KvSlimeBind(void* character)
 {
@@ -921,8 +922,8 @@ void KvBlendAtlas(std::vector<unsigned char>& body, KvFittingMap const* map, std
 
 // Centaurs (Esteria id 68): every worn layer of the player equipment atlas is fitted onto the 1024x512 body skin by the map made in
 // centaur_fit_map.py (arms and torso like a Kul Tiran, the pants and boots wrapped around the barrel, legs and hooves).
-std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>> kvCentaur;
-std::unordered_map<void*, std::shared_ptr<void>> kvCentaurTop;      // the female's top texture (type 12), armor drawn into it
+auto& kvCentaur = *new std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>>();  // never destroyed, as kvOutfits
+auto& kvCentaurTop = *new std::unordered_map<void*, std::shared_ptr<void>>();  // the female's top texture (type 12), armor drawn into it
 
 bool KvCentaurBind(void* character)
 {
@@ -1023,12 +1024,12 @@ bool KvCentaurBind(void* character)
 
 
 // Hozen (Esteria id 73): the Centaur's atlas fit on one male body (hozen_fit_map.py)
-std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>> kvNative;
+auto& kvNative = *new std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>>();  // never destroyed, as kvOutfits
 
 // A pack-race texture from EsteriaPackSkins.bin, written once as a BLP and kept loaded (nullptr: not in the bank).
 void* KvPackTexture(char const* path)
 {
-    static std::unordered_map<std::string, std::shared_ptr<void>> loaded;
+    static auto& loaded = *new std::unordered_map<std::string, std::shared_ptr<void>>();  // never destroyed, as kvOutfits
     std::string key = path;
     for (auto& c : key)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
