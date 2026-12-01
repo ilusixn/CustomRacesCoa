@@ -1289,23 +1289,6 @@ void CGUnit_C::UpdateDisplayInfo(int32_t force) {
 int32_t CGUnit_C::Animate(float elapsed) {
     this->UpdateVenthyrHoverAnimation();
     this->UpdateKyrianFlightTransition();
-    // CoA (user 12-02: the Harpy still never flapped while hovering): aura additions arrive queued, so the OnAuraUpdate re-pick
-    // saw no Wings yet and her Stand loop ran on. Each frame: a ground clip that her airborne remap would change gets replaced.
-    if ((this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 56
-        && this->m_worldModel && this->m_worldModel->IsLoaded(0, 0) && this->m_worldModel == this->GetObjectModel()) {
-        const uint32_t cur = this->GetCurrentBaseAnimId();
-        if (cur == ANIM_STAND || cur == ANIM_HOVER || cur == ANIM_SWIM_IDLE || cur == ANIM_FALL || cur == ANIM_WALK
-            || cur == ANIM_RUN || cur == ANIM_SWIM || cur == ANIM_WALKBACKWARDS || cur == ANIM_SWIM_BACKWARDS
-            || cur == ANIM_SHUFFLE_LEFT || cur == ANIM_SHUFFLE_RIGHT || cur == ANIM_SWIM_LEFT || cur == ANIM_SWIM_RIGHT) {
-            const uint32_t want = this->ResolveAnimForModel(cur, nullptr);
-            if (want != cur && this->m_worldModel->HasSequence(want)) {
-                this->m_animationState |= 0x70;
-                this->UpdateBaseAnimation(0, -1);
-                if (this->GetCurrentBaseAnimId() == cur)      // the selector kept the ground clip: set the flap directly
-                    this->SetKeyBoneSequence(this->m_worldModel, 0xFFFFFFFF, want, 0, 0, 1.0f, 1, 1, 0);
-            }
-        }
-    }
     // A stationary player is not on the movers list until takeoff requests flight.
     if (this->m_kyrianTakeoffLiftState) this->UpdateKyrianTakeoffLift(OsGetAsyncTimeMs());
 
@@ -4158,7 +4141,7 @@ namespace KyrianFlightAnimation {
 
 bool CGUnit_C::UsesNativeKyrianFlightModel(CM2Model* model) const {
     CM2Model* body = this->GetObjectModel();
-    return (this->m_obj->m_type & TYPE_PLAYER) && (this->m_unit->m_unitFieldBytes0[0] == 107 || this->m_unit->m_unitFieldBytes0[0] == 56) && // Kyrian, Harpy (user 11-30: her wing-flap Fly loops)
+    return (this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 107 && // Kyrian
         this->m_unit->m_unitFieldDisplayid == this->m_unit->m_unitFieldNativedisplayid &&
         !this->IsMounted() && !(this->m_vehiclePassenger && this->m_vehiclePassenger->m_state) &&
         body && (!model || model == body) && body->IsLoaded(0, 0);
@@ -4387,28 +4370,7 @@ uint32_t CGUnit_C::ResolveAnimForModel(uint32_t animId, CM2Model* model) {
     }
     // The racial uses native Kyrian flight actions, including the safe descent.
     CM2Model* hoverModel = model ? model : this->GetObjectModel();
-    // CoA (user 11-30): the Harpy (race 56) flaps her wings whenever she is airborne on her flight racial: idle -> FlyStand,
-    // any movement -> FlyRun (her creature wing loops), attacks / casts -> their flying versions where she has them.
-    if ((this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 56 && !this->IsMounted()
-        && !(this->m_vehiclePassenger && this->m_vehiclePassenger->m_state)
-        && ((this->m_movementData.m_flags & (MOVEMENTFLAG_CAN_FLY | MOVEMENTFLAG_FLYING))
-            || this->HasAuraBySpellId(KyrianFlightAnimation::Wings))      // the aura can land before the fly flags
-        && hoverModel && hoverModel == this->GetObjectModel() && hoverModel->IsLoaded(0, 0)) {
-        uint32_t aerial = ANIM_COUNT;
-        switch (animId) {
-            case ANIM_STAND: case ANIM_HOVER: case ANIM_SWIM_IDLE: case ANIM_FALL:
-                aerial = ANIM_FLY_STAND;
-                break;
-            case ANIM_WALK: case ANIM_RUN: case ANIM_SWIM: case ANIM_SWIM_LEFT: case ANIM_SWIM_RIGHT:
-            case ANIM_SHUFFLE_LEFT: case ANIM_SHUFFLE_RIGHT: case ANIM_WALKBACKWARDS: case ANIM_SWIM_BACKWARDS:
-                aerial = ANIM_FLY_RUN;
-                break;
-            default:
-                if (animId <= ANIM_SPELL_KNEEL_END) aerial = animId + ANIM_FLY_STAND;
-                break;
-        }
-        if (aerial != ANIM_COUNT && hoverModel->HasSequence(aerial)) return aerial;
-    }
+    // CoA (user 12-02): the Harpy (56) is a plain flyer like /fly - Wrath's swim loops alias to her wing flaps in her model.
     const bool nativeKyrian = this->UsesNativeKyrianFlightModel(hoverModel);
     constexpr uint32_t kyrianBackwardFlight = ANIM_FLY_CUSTOM_SPELL_09;
     if (nativeKyrian && this->HasAuraBySpellId(KyrianFlightAnimation::Wings) &&
@@ -14430,13 +14392,6 @@ void CGUnit_C::OnAuraUpdate(CDataStore* msg, bool updateAll) {
             }
         }
         this->UpdateKyrianFlightTransition();
-        // CoA (user 12-01: the Harpy flapped only when landing): she has no takeoff / landing clips, so nothing re-picked her
-        // idle when the wings came or went - the base animation stayed Stand until her movement changed. Re-pick it now.
-        if (this->m_unit->m_unitFieldBytes0[0] == 56 && (hadKyrianWings != wings || hadKyrianDescent != descent)
-            && this->m_worldModel && this->m_worldModel->IsLoaded(0, 0)) {
-            this->m_animationState |= 0x70;
-            this->UpdateBaseAnimation(0, -1);
-        }
     }
 
     WOWGUID guid = this->m_obj->m_guid;
