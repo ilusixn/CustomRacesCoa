@@ -16431,6 +16431,13 @@ void CGUnit_C::PlayEmoteAnimation(uint32_t emote) {
 
     bool flight = anim == ANIM_LIFT_OFF || anim == ANIM_LAND;
 
+    // CoA (user 12-02, Harpy flew in her standing pose with Take Wing, fine with /fly): a lift-off / land emote on a model
+    // without that clip fell back to Stand held as a one-shot, which froze her flight. Nothing to play: skip it.
+    CM2Model* emoteModel = this->GetObjectModel();
+    if (flight && emoteModel && emoteModel->IsLoaded(0, 0) && !emoteModel->HasSequence(anim) && !this->UsesNativeKyrianFlightModel()) {
+        return;
+    }
+
     if (this->m_unit->m_unitChannelSpell || (this->m_animationState & 0x400)) {
         return;
     }
