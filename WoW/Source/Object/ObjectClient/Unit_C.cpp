@@ -1289,6 +1289,23 @@ void CGUnit_C::UpdateDisplayInfo(int32_t force) {
 int32_t CGUnit_C::Animate(float elapsed) {
     this->UpdateVenthyrHoverAnimation();
     this->UpdateKyrianFlightTransition();
+    // CoA (user 12-02: the Harpy still never flapped while hovering): aura additions arrive queued, so the OnAuraUpdate re-pick
+    // saw no Wings yet and her Stand loop ran on. Each frame: a ground clip that her airborne remap would change gets replaced.
+    if ((this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 56
+        && this->m_worldModel && this->m_worldModel->IsLoaded(0, 0) && this->m_worldModel == this->GetObjectModel()) {
+        const uint32_t cur = this->GetCurrentBaseAnimId();
+        if (cur == ANIM_STAND || cur == ANIM_HOVER || cur == ANIM_SWIM_IDLE || cur == ANIM_FALL || cur == ANIM_WALK
+            || cur == ANIM_RUN || cur == ANIM_SWIM || cur == ANIM_WALKBACKWARDS || cur == ANIM_SWIM_BACKWARDS
+            || cur == ANIM_SHUFFLE_LEFT || cur == ANIM_SHUFFLE_RIGHT || cur == ANIM_SWIM_LEFT || cur == ANIM_SWIM_RIGHT) {
+            const uint32_t want = this->ResolveAnimForModel(cur, nullptr);
+            if (want != cur && this->m_worldModel->HasSequence(want)) {
+                this->m_animationState |= 0x70;
+                this->UpdateBaseAnimation(0, -1);
+                if (this->GetCurrentBaseAnimId() == cur)      // the selector kept the ground clip: set the flap directly
+                    this->SetKeyBoneSequence(this->m_worldModel, 0xFFFFFFFF, want, 0, 0, 1.0f, 1, 1, 0);
+            }
+        }
+    }
     // A stationary player is not on the movers list until takeoff requests flight.
     if (this->m_kyrianTakeoffLiftState) this->UpdateKyrianTakeoffLift(OsGetAsyncTimeMs());
 
