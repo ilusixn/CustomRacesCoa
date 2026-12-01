@@ -4374,7 +4374,8 @@ uint32_t CGUnit_C::ResolveAnimForModel(uint32_t animId, CM2Model* model) {
     // any movement -> FlyRun (her creature wing loops), attacks / casts -> their flying versions where she has them.
     if ((this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 56 && !this->IsMounted()
         && !(this->m_vehiclePassenger && this->m_vehiclePassenger->m_state)
-        && (this->m_movementData.m_flags & (MOVEMENTFLAG_CAN_FLY | MOVEMENTFLAG_FLYING))
+        && ((this->m_movementData.m_flags & (MOVEMENTFLAG_CAN_FLY | MOVEMENTFLAG_FLYING))
+            || this->HasAuraBySpellId(KyrianFlightAnimation::Wings))      // the aura can land before the fly flags
         && hoverModel && hoverModel == this->GetObjectModel() && hoverModel->IsLoaded(0, 0)) {
         uint32_t aerial = ANIM_COUNT;
         switch (animId) {
@@ -14412,6 +14413,13 @@ void CGUnit_C::OnAuraUpdate(CDataStore* msg, bool updateAll) {
             }
         }
         this->UpdateKyrianFlightTransition();
+        // CoA (user 12-01: the Harpy flapped only when landing): she has no takeoff / landing clips, so nothing re-picked her
+        // idle when the wings came or went - the base animation stayed Stand until her movement changed. Re-pick it now.
+        if (this->m_unit->m_unitFieldBytes0[0] == 56 && (hadKyrianWings != wings || hadKyrianDescent != descent)
+            && this->m_worldModel && this->m_worldModel->IsLoaded(0, 0)) {
+            this->m_animationState |= 0x70;
+            this->UpdateBaseAnimation(0, -1);
+        }
     }
 
     WOWGUID guid = this->m_obj->m_guid;
