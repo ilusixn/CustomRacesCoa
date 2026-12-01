@@ -8,6 +8,7 @@
 #include "Engine/Source/Tempest/C44Matrix.h"
 #include "Engine/Source/Model2/M2Scene.h"
 #include "WoW/Source/DB/Rec/SpellVisualKitRec.h"
+#include "WoW/Source/DB/Rec/CharStartOutfitRec.h"
 #include "WoW/Source/DB/Rec/SpellVisualEffectNameRec.h"
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Shared.h"
@@ -21,6 +22,7 @@
 #include "WoW/Source/Ui/BodyShapeScripts.h"
 #include "Engine/Source/lua-5.1/src/lua.h"
 #include "Engine/Source/Storm/H/storm.h"
+#include "Engine/Source/SoundEngine/SoundEngine.h"
 #include "WoW/Common/ComponentCore/CharacterComponent.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/Rec/ChrClassesRec.h"
@@ -363,10 +365,56 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
             lua_pushnumber(L, kit->m_animID);
             return 1;
         }
+        // CoA (user 12-01): EA_ARM 1 puts the class's starting weapons in hand for the showcase when equipment is hidden;
+        // EA_ARM 0 takes them away again (only what EA_ARM 1 added).
+        if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_ARM")) {
+            static bool armed = false;
+            CCharacterComponent* character = CCharacterCreation::m_character;
+            CM2Model* model = character ? character->m_data.m_model : nullptr;
+            const bool on = luaL_checknumber(L, 2) != 0;
+            if (!model) {
+                armed = false;
+                return 0;
+            }
+            if (!on && armed) {
+                CCharacterComponent::RemoveHandItem(model, INVSLOT_MAINHAND, SHEATHE_NONE, false);
+                CCharacterComponent::RemoveHandItem(model, INVSLOT_OFFHAND, SHEATHE_NONE, false);
+                CCharacterComponent::RemoveHandItem(model, INVSLOT_OFFHAND, SHEATHE_NONE, true);
+                CCharacterComponent::RemoveHandItem(model, INVSLOT_RANGED, SHEATHE_NONE, false);
+                character->m_handItemDisplayID[0] = character->m_handItemDisplayID[1] = character->m_handItemDisplayID[2] = 0;
+                armed = false;
+            }
+            bool holding = false;                   // equipment shown: the outfit weapons are already in hand
+            for (CM2Model* attached = model->m_attachList; attached; attached = attached->m_attachNext)
+                holding |= attached->m_attachmentId == ATTACH_HANDRIGHT || attached->m_attachmentId == ATTACH_HANDLEFT;
+            if (on && !armed && !holding && !RetailRaceNaked(character)) {
+                for (int32_t i = 0; i < g_charStartOutfitDB.m_numRecords; i++) {
+                    CharStartOutfitRec* outfit = &g_charStartOutfitDB.m_records[i];
+                    if (static_cast<uint8_t>(outfit->m_raceID) != character->m_data.m_preferences.m_raceID
+                        || static_cast<uint8_t>(outfit->m_classID) != CCharacterCreation::m_selectedClassID
+                        || static_cast<uint8_t>(outfit->m_sexID) != character->m_data.m_preferences.m_sexID)
+                        continue;
+                    for (int32_t j = 0; j < 24; j++) {
+                        const int32_t type = outfit->m_inventoryType[j];
+                        const bool hunter = CCharacterCreation::m_selectedClassID == 3;
+                        const bool melee = type == INVTYPE_WEAPON || type == INVTYPE_2HWEAPON || type == INVTYPE_WEAPONMAINHAND
+                            || type == INVTYPE_WEAPONOFFHAND || type == INVTYPE_SHIELD || type == INVTYPE_HOLDABLE;
+                        const bool ranged = type == INVTYPE_RANGED || type == INVTYPE_RANGEDRIGHT;
+                        if (outfit->m_displayItemID[j] > 0 && (hunter ? ranged : melee)) {
+                            character->AddItemByType(static_cast<INVENTORY_TYPES>(type), outfit->m_displayItemID[j]);
+                            armed = true;
+                        }
+                    }
+                    break;
+                }
+            }
+            return 0;
+        }
         if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_FX")) {
             static std::vector<CM2Model*> effects;
             const int32_t id = static_cast<int32_t>(luaL_checknumber(L, 2));
             if (!id) {
+                SE2::StopAllSounds("SCRIPTSOUND", 0.15f);   // CoA (user 12-01): the showcase's PlaySoundFile sounds end with it
                 for (CM2Model* effect : effects) {
                     effect->DetachFromParent();
                     effect->Release();

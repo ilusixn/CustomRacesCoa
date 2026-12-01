@@ -4370,6 +4370,27 @@ uint32_t CGUnit_C::ResolveAnimForModel(uint32_t animId, CM2Model* model) {
     }
     // The racial uses native Kyrian flight actions, including the safe descent.
     CM2Model* hoverModel = model ? model : this->GetObjectModel();
+    // CoA (user 11-30): the Harpy (race 56) flaps her wings whenever she is airborne on her flight racial: idle -> FlyStand,
+    // any movement -> FlyRun (her creature wing loops), attacks / casts -> their flying versions where she has them.
+    if ((this->m_obj->m_type & TYPE_PLAYER) && this->m_unit->m_unitFieldBytes0[0] == 56 && !this->IsMounted()
+        && !(this->m_vehiclePassenger && this->m_vehiclePassenger->m_state)
+        && (this->m_movementData.m_flags & (MOVEMENTFLAG_CAN_FLY | MOVEMENTFLAG_FLYING))
+        && hoverModel && hoverModel == this->GetObjectModel() && hoverModel->IsLoaded(0, 0)) {
+        uint32_t aerial = ANIM_COUNT;
+        switch (animId) {
+            case ANIM_STAND: case ANIM_HOVER: case ANIM_SWIM_IDLE: case ANIM_FALL:
+                aerial = ANIM_FLY_STAND;
+                break;
+            case ANIM_WALK: case ANIM_RUN: case ANIM_SWIM: case ANIM_SWIM_LEFT: case ANIM_SWIM_RIGHT:
+            case ANIM_SHUFFLE_LEFT: case ANIM_SHUFFLE_RIGHT: case ANIM_WALKBACKWARDS: case ANIM_SWIM_BACKWARDS:
+                aerial = ANIM_FLY_RUN;
+                break;
+            default:
+                if (animId <= ANIM_SPELL_KNEEL_END) aerial = animId + ANIM_FLY_STAND;
+                break;
+        }
+        if (aerial != ANIM_COUNT && hoverModel->HasSequence(aerial)) return aerial;
+    }
     const bool nativeKyrian = this->UsesNativeKyrianFlightModel(hoverModel);
     constexpr uint32_t kyrianBackwardFlight = ANIM_FLY_CUSTOM_SPELL_09;
     if (nativeKyrian && this->HasAuraBySpellId(KyrianFlightAnimation::Wings) &&
