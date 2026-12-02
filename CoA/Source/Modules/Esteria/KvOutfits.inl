@@ -1006,6 +1006,7 @@ bool KvCentaurBind(void* character)
 
 // Hozen (Esteria id 73): the Centaur's atlas fit on one male body (hozen_fit_map.py)
 std::unordered_map<void*, std::pair<unsigned long long, std::shared_ptr<void>>> kvNative;
+std::unordered_map<std::uint64_t, std::weak_ptr<void>> kvNativeShared;      // the same look on several models (wardrobe previews)
 // a replaced body texture may still be referenced by the model for a few frames: keep the last ones alive instead of releasing them at once
 std::vector<std::shared_ptr<void>> kvRetired;
 void KvRetire(std::shared_ptr<void> texture)
@@ -1254,6 +1255,18 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
         N_825260(instance, 11, found->second.second.get());
         return true;
     }
+    // CoA (user 12-02, Murloc wardrobe at low fps): every preview model baked + wrote + loaded its own copy of the same look;
+    // a look another model already wears is shared (weak: freed with its last user)
+    std::uint64_t const sharedKey = hash ^ (std::uint64_t(race) << 40);
+    if (auto shared = kvNativeShared.find(sharedKey); shared != kvNativeShared.end())
+        if (auto texture = shared->second.lock())
+        {
+            N_825260(instance, 11, texture.get());
+            if (found != kvNative.end())
+                KvRetire(found->second.second);
+            kvNative[character] = {hash, texture};
+            return true;
+        }
     std::vector<unsigned char> body(skin->rgba);
     if (worn && (race == 76 || race == 77 || race == 78) && !map->fine)      // CoA: a v2 (fine) map crashed here (Faceless 78-0): it takes the filtered path
     {
@@ -1381,6 +1394,7 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
     if (auto old = kvNative.find(character); old != kvNative.end())
         KvRetire(old->second.second);
     kvNative[character] = {hash, texture};
+    kvNativeShared[hash ^ (std::uint64_t(race) << 40)] = texture;
     KvLog("native: race %u outfit bound on skin %u sex %u", race, skinValue, gender);
     return true;
 }
