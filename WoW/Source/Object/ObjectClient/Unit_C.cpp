@@ -15140,7 +15140,8 @@ void CGUnit_C::SetSheatheStateAnimate() {
     // race models lack them, so the weapon stayed on the back: swap at once and wave the arm with an animation the model has.
     CM2Model* model = this->m_worldModel;
     if (model && model->IsLoaded(0, 0) && (this->m_obj->m_type & TYPE_PLAYER)
-        && (!model->HasSequence(89) || !model->HasSequence(90) || !model->HasEvent(0x52485324) || !model->HasEvent(0x4C485324))) {
+        && (!model->HasSequence(89) || !model->HasSequence(90) || !model->HasEvent(0x52485324) || !model->HasEvent(0x4C485324)
+            || !model->HasBone(2) || !model->HasBone(3))) {      // CoA (user 12-02): no shoulder key bones (Murloc) = the sheath clip never plays, its events never fire
         this->SetSheatheStateInstant();
         static const uint32_t kGesture[] = { 16, 54, 53 };      // AttackUnarmed, SpellCastOmni, SpellCastDirected: on the right arm only
         for (uint32_t anim : kGesture)
