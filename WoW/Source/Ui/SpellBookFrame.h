@@ -106,8 +106,11 @@ void ClearPetSpellInfo();
 extern const char* s_companionTypes[2];
 extern TSGrowableArray<SpellUsableInfo> s_shapeshiftSpells;
 extern uint32_t s_numSkillInfos;
-extern uint32_t s_displayedSpells[1024];
-extern int32_t s_spellList[1024];
+// Skinshifter: 8192, not the original 1024 -- a Skinshifter's Grimoire teaches thousands of creature abilities, and
+// the 1025th spell in the book wrote past the end (a crash).
+constexpr uint32_t kSpellBookCapacity = 8192;
+extern uint32_t s_displayedSpells[kSpellBookCapacity];
+extern int32_t s_spellList[kSpellBookCapacity];
 extern uint32_t s_numSpells;
 extern uint32_t s_displayedSpellCount;
 extern TSGrowableArray<SpellBookSkillInfo*> s_skillInfos;
@@ -125,7 +128,7 @@ int __cdecl SortCompanions(const void* a, const void* b);
 
 extern TSGrowableArray<int32_t> s_trackingSpells;
 
-extern int32_t s_spellList[1024];
+extern int32_t s_spellList[kSpellBookCapacity];
 extern uint32_t s_numSpells;
 extern uint32_t s_petSpellList[1024];
 extern TSBitField<TSFixedArray<uint32_t> > s_knownSpellBits;

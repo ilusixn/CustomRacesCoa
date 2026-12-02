@@ -423,7 +423,7 @@ static int32_t Script_SetSpell(lua_State* L) {
     CGTooltip* tooltip = static_cast<CGTooltip*>(FrameScript_GetObjectThis(L, CGTooltip::GetObjectType()));
     uint32_t slot;
 
-    if (!lua_isnumber(L, 2) || !lua_isstring(L, 3) || (slot = static_cast<uint32_t>(lua_tonumber(L, 2) - 1.0), slot > 1023)) {
+    if (!lua_isnumber(L, 2) || !lua_isstring(L, 3) || (slot = static_cast<uint32_t>(lua_tonumber(L, 2) - 1.0), slot > 8191)) {   // Skinshifter: the book holds 8192
         const char* name = tooltip->GetName();
         luaL_error(L, "Invalid spell slot in %s:SetSpell", name ? name : "<unnamed>");
     }
