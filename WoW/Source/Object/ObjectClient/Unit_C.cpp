@@ -1,5 +1,6 @@
 #include "CoA/Source/Modules/EsteriaRaces.h"
 #include <map>
+#include <string>
 #include <cstdio>
 #include "Engine/Source/Retail/BodyShape.h"
 #include "WoW/Source/Magic/Types.h"
@@ -24792,6 +24793,15 @@ void CGUnit_C::FillPartyMemberPetState(CGPartyPetState* state) {
     memset(&state->m_auras[count], 0, sizeof(state->m_auras[0]) * (64 - count));
 }
 
+namespace {
+struct AppliedMirror {
+    const void* model;
+    const void* component;
+    std::string look;
+};
+std::map<uint64_t, AppliedMirror> g_appliedMirrors;
+}
+
 // VERIFY: 80a37933 manual
 // OFFSET: 0x00730290
 void CGUnit_C::OnReceiveMirrorImageDataFromServer(CDataStore* msg) {
@@ -24805,6 +24815,17 @@ void CGUnit_C::OnReceiveMirrorImageDataFromServer(CDataStore* msg) {
     if (!this->m_worldModel || !this->m_worldModel->IsLoaded(0, 0)) {
         return;
     }
+
+    // CoA: a repeat of the look already worn would rebuild the model and blink it (mod-subclass resends it).
+    const std::string look(reinterpret_cast<const char*>(msg->m_data + msg->m_read), msg->m_size - msg->m_read);
+    const uint64_t unitGuid = this->m_obj->m_guid.m_guid;
+    if (auto worn = g_appliedMirrors.find(unitGuid); worn != g_appliedMirrors.end() && this->m_characterComponent &&
+        worn->second.model == this->m_worldModel && worn->second.component == this->m_characterComponent &&
+        worn->second.look == look) {
+        msg->m_read = msg->m_size;
+        return;
+    }
+    g_appliedMirrors.erase(unitGuid);
 
     uint32_t displayId;
     msg->Get(displayId);
@@ -24972,6 +24993,7 @@ void CGUnit_C::OnReceiveMirrorImageDataFromServer(CDataStore* msg) {
     WOWGUID guid = this->m_obj->m_guid;
     CGGameUI::UnitModelUpdate(guid, 3);
     this->m_clientFlags &= ~0x400000;
+    g_appliedMirrors[unitGuid] = { this->m_worldModel, this->m_characterComponent, look };
 }
 
 // VERIFY: 3b5e7768 auto

@@ -1221,6 +1221,12 @@ void FitLowerAttachments(CCharacterComponent* character) {
         const float bodyHeight = scale * 1.9f;
         const bool ownPlausible = ownValid && data->m_attachments[ownSocket].m_position.z < 0.6f * bodyHeight;
         if (retailStyle || ownPlausible) continue;   // the model's own socket already holds it correctly
+        if (!RetailRaceMapped(race)) {   // retail in-place pieces miss native and mirrored bodies; their texture has it
+            Log("collection piece %s race %u: removed (id %u, native skeleton)", piece->m_shared->m_fileName,
+                unsigned(race), unsigned(own));
+            piece->DetachFromParent();
+            continue;
+        }
         if (!IsLegCollectionPiece(piece->m_shared->m_fileName)) {   // a chest or collar piece on 59 would land on a foot bone
             Log("collection piece %s race %u: removed (id %u is not a leg piece here)", piece->m_shared->m_fileName,
                 unsigned(character->m_data.m_preferences.m_raceID), unsigned(own));
