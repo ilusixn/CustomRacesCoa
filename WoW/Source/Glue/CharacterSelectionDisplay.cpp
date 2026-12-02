@@ -139,6 +139,17 @@ uint32_t KulTiranMask(const char* name, const std::string& payload) {
     return (*found)[0].get<uint32_t>();
 }
 
+// The Twin's skin, hair and beard on the Kul Tiran, same geosets (mod-subclass KulTiranFeatures).
+void WearTwinFeaturesAsKulTiran(CHARACTER_INFO& dressed) {
+    const auto capped = [](uint32_t value, uint32_t count) { return value < count ? value : count - 1; };
+    const uint32_t beard = capped(dressed.m_facialHairStyleID % 7 + 1, 6);
+    dressed.m_skinColorID = capped(dressed.m_skinColorID, 6);
+    dressed.m_faceID = 0;
+    dressed.m_hairStyleID = capped(dressed.m_hairStyleID + 1u, 6);
+    dressed.m_hairColorID = capped(dressed.m_hairColorID, 13);
+    dressed.m_facialHairStyleID = beard * 4;
+}
+
 // A male Kul Tiran in the given character's gear, attached to the selection scene.
 CCharacterComponent* DressedKulTiran(CHARACTER_INFO dressed) {
     CreatureDisplayInfoRec* displayRec = g_creatureDisplayInfoDB.GetRecord(kKulTiranMaleDisplay);
@@ -147,10 +158,16 @@ CCharacterComponent* DressedKulTiran(CHARACTER_INFO dressed) {
         return nullptr;
     }
 
+    WearTwinFeaturesAsKulTiran(dressed);
     ComponentData data;
     data.m_preferences.m_raceID = kKulTiranRace;
     data.m_preferences.m_sexID = 0;
     data.m_preferences.m_classId = dressed.m_classID;
+    data.m_preferences.m_skinID = dressed.m_skinColorID;
+    data.m_preferences.m_faceId = dressed.m_faceID;
+    data.m_preferences.m_hairStyleId = dressed.m_hairStyleID;
+    data.m_preferences.m_hairColorId = dressed.m_hairColorID;
+    data.m_preferences.m_facialHairId = dressed.m_facialHairStyleID;
     data.m_model = CCharacterSelection::m_modelFrame->GetScene()->CreateModel(modelRec->m_modelName, 0);
     if (!data.m_model) {
         return nullptr;
@@ -169,11 +186,6 @@ CCharacterComponent* DressedKulTiran(CHARACTER_INFO dressed) {
 
     dressed.m_raceID = kKulTiranRace;
     dressed.m_sexID = 0;
-    dressed.m_skinColorID = 0;
-    dressed.m_faceID = 0;
-    dressed.m_hairStyleID = 0;
-    dressed.m_hairColorID = 0;
-    dressed.m_facialHairStyleID = 0;
     CCharacterSelection::DressComponent(dressed, component);
     data.m_model->AttachToParent(CCharacterSelection::m_modelFrame->m_model, 0, nullptr, 0);
     CGlueLoading::StartLoad(component, 1);
