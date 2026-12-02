@@ -1315,7 +1315,13 @@ static float CreatorFitScale(uint32_t race, uint32_t sex) {
 }
 
 float RetailRacePreviewScale(uint32_t race, uint32_t sex) {
-    return std::min(RetailRacePreviewScale(race), CreatorFitScale(race, sex));
+    float const fit = std::min(RetailRacePreviewScale(race), CreatorFitScale(race, sex));
+    switch (race) {
+    // user 12-02: Vrykul, Kyrian, Centaur, Faceless One, Highmountain Tauren still overflow the creator / character screen (their
+    // stand poses, horns and wings outgrow the bind-pose heights above) -> a fifth smaller there; in-game size untouched
+    case 18: case 38: case 107: case 75: case 102: case 87: case 66: return fit * .8f;
+    default: return fit;
+    }
 }
 
 void RetailRaceDuplicateCollections(CM2Model* source, CM2Model* target) {
