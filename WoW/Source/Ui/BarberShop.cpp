@@ -522,7 +522,7 @@ int32_t CGBarberShop::GetTotalCost() {
         cost += static_cast<int32_t>(value);
     }
 
-    if (!CGBarberShop::IsCurrentStyle(3)) {
+    if (CGBarberShop::m_currentSkinColor && !CGBarberShop::IsCurrentStyle(3)) {
         float value = baseCost * CGBarberShop::m_currentSkinColor->m_rec->m_costModifier;
         cost += static_cast<int32_t>(value);
     }
