@@ -432,6 +432,9 @@ namespace {
         Transform character;
         Transform shape;
         Transforms(m, character, shape);
+        // CoA (user 12-02): this ran on every click (class, dress) with scale 1 and undid the race's creator size
+        if (CCharacterComponent* c = Component())
+            character.scale *= RetailRacePreviewScale(c->m_data.m_preferences.m_raceID, c->m_data.m_preferences.m_sexID);
         SetTransform(model, character);
 
         if (s_shapeModel && m.shapeshift) {
@@ -539,10 +542,11 @@ namespace {
         const C44Matrix& w = model->m_worldTransform;
         const float have = std::sqrt(w.a0 * w.a0 + w.a1 * w.a1 + w.a2 * w.a2);
         const bool off = !(model->m_fFlags & 0x8000) || std::fabs(have - want) > .01f;
-        static uint32_t last = 0;
+        static uint32_t last[2] = { 0, 0 };                 // one per screen: they run on the same frames
         const uint32_t key = race * 4 + sex * 2 + (off ? 1 : 0);
-        if (key != last) {
-            last = key;
+        uint32_t& seen = last[where[0] == 's' ? 1 : 0];
+        if (key != seen) {
+            seen = key;
             if (FILE* f = std::fopen("Logs/RetailRace.log", "a")) {
                 std::fprintf(f, "preview %s race %u sex %u want %.3f have %.3f flags %x%s\n", where, race, sex, want, have,
                     model->m_fFlags, off ? " -> reapplied" : "");
