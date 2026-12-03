@@ -1070,8 +1070,9 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
             skinPath = record.path;
             break;
         }
-    // CoA: Quillboar / Murloc spikes and decorations are drawn with texture type 12 (tsq/plain12.py): the plain skin, never armored
-    if (skinPath && (race == 95 || race == 96))
+    // CoA: Quillboar / Murloc spikes and decorations are drawn with texture type 12 (tsq/plain12.py): the plain skin, never armored;
+    // Tortollan (93) necklace too (tsq/tortollan_neck12.py) - unbound it drew white
+    if (skinPath && (race == 93 || race == 95 || race == 96))
         if (void* plain = N_4E8D30(skinPath, nullptr))
         {
             N_825260(instance, 12, plain);
