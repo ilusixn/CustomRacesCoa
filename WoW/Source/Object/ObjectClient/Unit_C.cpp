@@ -15144,6 +15144,12 @@ void CGUnit_C::SetSheatheStateAnimate() {
             || !model->HasBone(2) || !model->HasBone(3))) {      // CoA (user 12-02): no shoulder key bones (Murloc) = the sheath clip never plays, its events never fire
         this->SetSheatheStateInstant();
         static const uint32_t kGesture[] = { 16, 54, 53 };      // AttackUnarmed, SpellCastOmni, SpellCastDirected: on the right arm only
+        if (!model->HasBone(3)) {
+            // CoA (user 12-02): the Murloc has no shoulder key bones but has the Sheath clip itself: play it on the spine key bone
+            if (model->HasBone(4) && model->HasSequence(89))
+                this->SetKeyBoneSequence(model, 4, 89, 0xFFFFFFFF, 0, 1.0f, 1, 1, 0);
+            return;
+        }
         for (uint32_t anim : kGesture)
             if (model->HasSequence(anim)) {
                 this->SetKeyBoneSequence(model, 3, anim, 0xFFFFFFFF, 0, 1.0f, 1, 1, 0);
