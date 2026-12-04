@@ -183,14 +183,91 @@ KvBodySkin const* KvSkin(char const* path)
     return KvBankSkin(bank, L"EsteriaKvSkins.bin", path);
 }
 
-// A texture only in EsteriaPackSkins.bin (1.9.9 moved the Qiraji skins there) or EsteriaSnagtoothSkins.bin (2.0.3).
+// A texture only in a skin bank of CoA Custom: the pack races (1.9.9), Snagtooth (2.0.3), Tortollan/Satyr/Quillboar,
+// Murloc and Harpy (2.0.7).
 KvBodySkin const* KvPackSkin(char const* path)
 {
-    static KvSkinBank bank;
-    static KvSkinBank snagtooth;
-    if (auto const* skin = KvBankSkin(bank, L"EsteriaPackSkins.bin", path))
-        return skin;
-    return KvBankSkin(snagtooth, L"EsteriaSnagtoothSkins.bin", path);
+    static KvSkinBank banks[5];
+    static wchar_t const* const names[5] = {L"EsteriaPackSkins.bin", L"EsteriaSnagtoothSkins.bin",
+        L"EsteriaTsqSkins.bin", L"EsteriaMurlocSkins.bin", L"EsteriaHarpySkins.bin"};
+    for (unsigned i = 0; i < 5; ++i)
+        if (auto const* skin = KvBankSkin(banks[i], names[i], path))
+            return skin;
+    return nullptr;
+}
+
+// Guards the banks: the loader threads read them too (KvBankFile).
+std::mutex& KvPackSkinLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
+// An uncompressed BLP2 with its mips, as the texture cache reads it.
+std::vector<std::uint8_t> KvRawBlp(std::vector<unsigned char> pixels, unsigned width, unsigned height)
+{
+    std::vector<std::uint8_t> data(1172);
+    std::memcpy(data.data(), "BLP2", 4);
+    Field<unsigned>(data.data(), 4) = 1;
+    data[8] = 3;
+    data[9] = 8;
+    data[10] = 8;
+    data[11] = 1;
+    Field<unsigned>(data.data(), 12) = width;
+    Field<unsigned>(data.data(), 16) = height;
+    for (unsigned mip = 0; mip < 16; ++mip)
+    {
+        std::vector<unsigned char> level = pixels;
+        for (std::size_t i = 0; i + 3 < level.size(); i += 4)
+            std::swap(level[i], level[i + 2]);
+        Field<unsigned>(data.data(), 20 + mip * 4) = static_cast<unsigned>(data.size());
+        Field<unsigned>(data.data(), 84 + mip * 4) = static_cast<unsigned>(level.size());
+        data.insert(data.end(), level.begin(), level.end());
+        if (width == 1 || height == 1)
+            break;
+        unsigned nextWidth = (std::max)(1u, width / 2);
+        unsigned nextHeight = (std::max)(1u, height / 2);
+        std::vector<unsigned char> smaller(static_cast<std::size_t>(nextWidth) * nextHeight * 4);
+        for (unsigned y = 0; y < nextHeight; ++y)
+            for (unsigned x = 0; x < nextWidth; ++x)
+                for (unsigned channel = 0; channel < 4; ++channel)
+                {
+                    unsigned sum = 0;
+                    for (unsigned dy = 0; dy < 2; ++dy)
+                        for (unsigned dx = 0; dx < 2; ++dx)
+                            sum += pixels[((y * 2 + dy) * width + x * 2 + dx) * 4 + channel];
+                    smaller[(static_cast<std::size_t>(y) * nextWidth + x) * 4 + channel] = static_cast<unsigned char>(sum / 4);
+                }
+        pixels = std::move(smaller);
+        width = nextWidth;
+        height = nextHeight;
+    }
+    return data;
+}
+
+// A creature/character .blp that no MPQ holds, served from the skin banks (2.0.7's Harpy body lives only there).
+bool KvBankFile(char const* name, std::vector<std::uint8_t>& bytes)
+{
+    std::string path = name ? name : "";
+    for (auto& c : path)
+        c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (path.size() < 4 || path.compare(path.size() - 4, 4, ".blp")
+        || (path.rfind("creature\\", 0) != 0 && path.rfind("character\\", 0) != 0))
+        return false;
+    std::vector<unsigned char> pixels;
+    unsigned width = 0;
+    unsigned height = 0;
+    {
+        std::lock_guard<std::mutex> guard(KvPackSkinLock());
+        auto const* skin = KvPackSkin(path.c_str());
+        if (!skin)
+            return false;
+        pixels = skin->rgba;
+        width = skin->width;
+        height = skin->height;
+    }
+    bytes = KvRawBlp(std::move(pixels), width, height);
+    return true;
 }
 
 KvFittingMap const* KvMap(unsigned race, unsigned gender)
@@ -1036,13 +1113,24 @@ void* KvPackTexture(char const* path)
     auto found = loaded.find(key);
     if (found != loaded.end())
         return found->second.get();
-    auto const* skin = KvPackSkin(path);
-    if (!skin)
+    std::vector<unsigned char> pixels;
+    unsigned width = 0;
+    unsigned height = 0;
+    {
+        std::lock_guard<std::mutex> guard(KvPackSkinLock());
+        if (auto const* skin = KvPackSkin(path))
+        {
+            pixels = skin->rgba;
+            width = skin->width;
+            height = skin->height;
+        }
+    }
+    if (pixels.empty())
     {
         loaded[key];  // not in the bank: not looked up again
         return nullptr;
     }
-    auto texture = KvWriteAndLoad("Pack", skin->rgba, skin->width, skin->height);
+    auto texture = KvWriteAndLoad("Pack", std::move(pixels), width, height);
     if (!texture)
         return nullptr;  // not decoded yet: the next refresh tries again
     return (loaded[key] = std::move(texture)).get();

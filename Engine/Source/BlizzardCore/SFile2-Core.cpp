@@ -203,6 +203,23 @@ bool (*g_sfileOpenArchiveHook)(const char* path);
 // CoA: AscAttachFixes.cpp:FUN_10a6b960 (orig hook 0x424B50).
 void (*g_sfileOpenFailedHook)(const char* name);
 
+// CoA: textures that live only in CoA Custom's skin banks (Esteria*Skins.bin), not in the MPQs.
+bool (*g_sfileBankFileHook)(const char* name, std::vector<uint8_t>& bytes);
+
+static SFileImpl* MemoryFile(const char* name, std::vector<uint8_t> const& bytes) {
+    SFileImpl* file = new (0u, __FILE__, __LINE__) SFileImpl(SFILE_RETAIL);
+    file->m_size = static_cast<uint32_t>(bytes.size());
+    file->m_position = 0;
+    file->m_name = Blizzard::String::Duplicate(name);
+    file->m_data = static_cast<uint8_t*>(Blizzard::Memory::Allocate(std::max(size_t(1), bytes.size()), 0, __FILE__, __LINE__));
+    if (!file->m_data) {
+        delete file;
+        return nullptr;
+    }
+    if (!bytes.empty()) std::memcpy(file->m_data, bytes.data(), bytes.size());
+    return file;
+}
+
 // VERIFY: 2f5c6797 manual
 // OFFSET: 0x00421950
 int32_t STORMAPI SFile::OpenArchive(const char* path, int32_t priority, uint32_t flags, SArchive** archive) {
@@ -1081,7 +1098,11 @@ int32_t STORMAPI SFile::FileExistsEx(const char* name, uint32_t flags) {
     char path[260];
     SFILE_TYPE type;
 
-    return System_SFile2::FindFile(name, path, sizeof(path), flags, &type, nullptr);
+    if (System_SFile2::FindFile(name, path, sizeof(path), flags, &type, nullptr)) {
+        return 1;
+    }
+    std::vector<uint8_t> bytes;
+    return g_sfileBankFileHook && g_sfileBankFileHook(name, bytes) ? 1 : 0;
 }
 
 // VERIFY: 8c71c618 manual
@@ -1155,6 +1176,13 @@ int32_t STORMAPI SFile::OpenEx(SArchive* archive, const char* name, uint32_t fla
 
     if (!archive) {
         if (!System_SFile2::FindFile(name, path, sizeof(path), flags, &type, &handle)) {
+            std::vector<uint8_t> bytes;
+            if (g_sfileBankFileHook && g_sfileBankFileHook(name, bytes)) {
+                *result = MemoryFile(name, bytes);
+                if (*result) {
+                    return 1;
+                }
+            }
             SErrSetLastError(2);
             return 0;
         }

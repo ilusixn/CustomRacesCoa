@@ -6,6 +6,7 @@
 #include <deque>
 #include <map>
 #include <string>
+#include <vector>
 #include "Engine/Source/BlizzardCore/Source/System/File/Types.h"
 #include "Engine/Source/BlizzardCore/Source/System/Lock/Lock.h"
 #include "Engine/Source/BlizzardCore/Source/System/Memory/TempBuffer.h"
@@ -212,5 +213,8 @@ extern bool (*g_sfileOpenArchiveHook)(const char* path);
 
 // CoA: AscAttachFixes.cpp:FUN_10a6b960 (orig hook 0x424B50) -- called with the name of each failed SFile::OpenEx.
 extern void (*g_sfileOpenFailedHook)(const char* name);
+
+// CoA: a file no archive holds, served from memory when this fills bytes and returns true.
+extern bool (*g_sfileBankFileHook)(const char* name, std::vector<uint8_t>& bytes);
 
 #endif

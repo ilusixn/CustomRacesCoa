@@ -427,7 +427,7 @@ namespace CreatureAppearance
     }};
     inline constexpr std::array<char const*, 2> CentaurFemaleLabels = {{"Skin Color", "Head Style"}};
 
-    // 1.9.9 pack races (Esteria ids 80-91) and 2.0.3's Snagtooth (92): skins from their banks, counts from each race's own .bin
+    // 1.9.9 pack races (Esteria ids 80-91), Snagtooth (92) and 2.0.7's Tortollan, Satyr, Quillboar, Murloc (93-96): skins from their banks, counts from each race's own .bin
     template <unsigned Skins>
     inline constexpr std::array<Option, 5> PackSkinOptions = {{ {0, Skins, 1}, {1, 1, 1}, {2, 1, 1}, {3, 1, 1}, {4, 1, 1} }};
     template <unsigned Skins, unsigned Details>
@@ -438,28 +438,34 @@ namespace CreatureAppearance
     inline constexpr std::array<char const*, 2> PackDetailLabels = {{"Skin Color", "Details"}};
     inline constexpr std::array<char const*, 5> FungarianLabels = {{"Skin Color", "Markings", "Cap", "Frills", "Spores"}};
     inline constexpr std::array<char const*, 2> SnagtoothLabels = {{"Skin Color", "Eye Color"}};
+    inline constexpr std::array<char const*, 2> SatyrLabels = {{"Skin Color", "Glow Color"}};
+    inline constexpr std::array<char const*, 2> MurlocLabels = {{"Skin Color", "Armor"}};
 
     constexpr bool NewPackRace(unsigned race)
     {
-        return race >= 80 && race <= 92;
+        return race >= 80 && race <= 96;
     }
 
     constexpr std::array<Option, 5> const& PackOptions(unsigned race, unsigned gender)
     {
         switch (race)
         {
-            case 80: return PackSkinOptions<10>;
-            case 81: return PackSkinOptions<64>;
-            case 82: return PackSkinOptions<7>;
-            case 83: return gender ? PackDetailOptions<18, 4> : PackSkinOptions<18>;
+            case 80: return gender ? PackDetailOptions<18, 4> : PackSkinOptions<18>; // Sureki
+            case 81: return PackSkinOptions<10>;  // Dreadlord
+            case 82: return gender ? PackSkinOptions<9> : PackDetailOptions<9, 4>; // Titan
+            case 83: return PackSkinOptions<64>;  // Wretched
             case 84: return FungarianOptions;
-            case 85: return PackSkinOptions<11>;
-            case 86: return PackDetailOptions<13, 3>;
-            case 87: return gender ? PackSkinOptions<9> : PackDetailOptions<9, 4>;
-            case 88: return PackSkinOptions<12>;
-            case 89: return PackSkinOptions<8>;
-            case 90: return PackSkinOptions<8>;
-            case 92: return PackDetailOptions<14, 8>;
+            case 85: return PackSkinOptions<11>;  // Sporeling
+            case 86: return PackDetailOptions<13, 3>; // Stormforged
+            case 87: return PackSkinOptions<8>;   // Mo'arg
+            case 88: return PackSkinOptions<8>;   // Nerubian
+            case 89: return PackSkinOptions<7>;   // Lich
+            case 90: return PackSkinOptions<12>;  // Mogu
+            case 92: return PackDetailOptions<14, 8>; // Snagtooth
+            case 93: return PackSkinOptions<8>;   // Tortollan
+            case 94: return gender ? PackSkinOptions<7> : PackDetailOptions<5, 8>; // Satyr: the male's glow
+            case 95: return PackSkinOptions<7>;   // Quillboar
+            case 96: return gender ? PackSkinOptions<18> : PackDetailOptions<5, 5>; // Murloc: Whim's armour
             default: return PackDetailOptions<9, 5>;
         }
     }
@@ -531,6 +537,7 @@ namespace CreatureAppearance
                 return gender ? QirajiFemale : QirajiMale;
             case 80: case 81: case 82: case 83: case 84: case 85:
             case 86: case 87: case 88: case 89: case 90: case 91: case 92:
+            case 93: case 94: case 95: case 96:
                 return PackOptions(race, gender);
             case 68:
                 return gender ? CentaurFemale : CentaurMale;

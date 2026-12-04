@@ -13,6 +13,8 @@ using namespace CoA::Esteria::Compat;
 #include <vector>
 #include <array>
 #include <unordered_map>
+#include <mutex>
+#include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/Retail/BodyShape.h"
 #include "Engine/Source/Retail/RetailLookWire.h"
 #include "WoW/Common/ComponentCore/RetailRace.h"
@@ -30,23 +32,27 @@ unsigned RaceOf(unsigned race)
         case 112: return 73; // Hozen (Alliance; id 112 so the 32-bit race masks wrap to Kul Tiran)
         case 110: return 74; // Vorkai (Alliance; id 110 wraps to High Elf)
         case 106: return 75; // Mantid (Horde; id 106 wraps to Blood Elf)
-        case 109: return 76; // Ethereal (Alliance; id 109 wraps to Worgen)
         case 90: return 77;  // Banshee (Horde)
         case 87: return 78;  // Faceless One (Horde)
         case 88: return 79;  // Qiraji (Horde)
-        case 89: return 80;  // Dreadlord (Horde): the 1.9.9 pack races from here on
-        case 92: return 81;  // Wretched (Horde)
-        case 122: return 82; // Lich (Horde)
-        case 86: return 83;  // Sureki (Horde)
+        // the pack races carry il's numbers, which name his EquipmentFitting files (CoA Custom 2.0.7)
+        case 86: return 80;  // Sureki (Horde)
+        case 89: return 81;  // Dreadlord (Horde)
+        case 91: return 82;  // Titan (Horde)
+        case 92: return 83;  // Wretched (Horde)
         case 93: return 84;  // Fungarian (Horde)
         case 111: return 85; // Sporeling (Horde)
         case 114: return 86; // Stormforged (Horde)
-        case 91: return 87;  // Titan (Horde)
-        case 123: return 88; // Mogu (Horde)
-        case 119: return 89; // Mo'arg (Horde)
-        case 120: return 90; // Nerubian (Horde)
+        case 119: return 87; // Mo'arg (Horde)
+        case 120: return 88; // Nerubian (Horde)
+        case 122: return 89; // Lich (Horde)
+        case 123: return 90; // Mogu (Horde)
         case 125: return 91; // Lost One (Horde)
-        case 94: return 92;  // Snagtooth (Alliance, CoA Custom 2.0.3): il's id, its fitting is 92-0.bin
+        case 94: return 92;  // Snagtooth (Alliance, 2.0.3)
+        case 126: return 93; // Tortollan (Alliance, 2.0.7)
+        case 117: return 94; // Satyr (Horde, 2.0.7)
+        case 108: return 95; // Quillboar (Horde, 2.0.7)
+        case 30: case 31: return 96; // Murloc on its player model (2.0.7)
         case 104: return 65; // Slime Giant (Horde; id 104 wraps to Troll)
         case 101: return 61; // Venthyr (Horde; id 101 so the 32-bit race masks wrap to Undead)
         case 107: return 60; // Kyrian (Alliance; id 107 so the 32-bit race masks wrap to Draenei)
@@ -974,10 +980,11 @@ namespace
         auto const& options = CreatureAppearance::PackOptions(race, gender);
         if (race == 84)
             return use(CreatureAppearance::FungarianOptions, CreatureAppearance::FungarianLabels);
-        if (race == 92)
+        if (race == 92 || ((race == 94 || race == 96) && !gender))
         {
             std::array<CreatureAppearance::Option, 2> const controls{{options[0], options[1]}};
-            return use(controls, CreatureAppearance::SnagtoothLabels);
+            return use(controls, race == 92 ? CreatureAppearance::SnagtoothLabels
+                : race == 94 ? CreatureAppearance::SatyrLabels : CreatureAppearance::MurlocLabels);
         }
         if (CreatureAppearance::PackControlCount(race, gender) > 1)
         {
@@ -1389,21 +1396,29 @@ namespace
         static auto const nerubian = ReadSelections(L"EsteriaNerubian.bin");
         static auto const lostOne = ReadSelections(L"EsteriaLostOne.bin");
         static auto const snagtooth = ReadSelections(L"EsteriaSnagtooth.bin");
+        static auto const tortollan = ReadSelections(L"EsteriaTortollan.bin");
+        static auto const satyr = ReadSelections(L"EsteriaSatyr.bin");
+        static auto const quillboar = ReadSelections(L"EsteriaQuillboar.bin");
+        static auto const murloc = ReadSelections(L"EsteriaMurloc.bin");
         switch (race)
         {
-            case 80: return dreadlord;
-            case 81: return wretched;
-            case 82: return lich;
-            case 83: return sureki;
+            case 81: return dreadlord;
+            case 83: return wretched;
+            case 89: return lich;
+            case 80: return sureki;
             case 84: return fungarian;
             case 85: return sporeling;
             case 86: return stormforged;
-            case 87: return titan;
-            case 88: return mogu;
-            case 89: return moarg;
-            case 90: return nerubian;
+            case 82: return titan;
+            case 90: return mogu;
+            case 87: return moarg;
+            case 88: return nerubian;
             case 91: return lostOne;
             case 92: return snagtooth;
+            case 93: return tortollan;
+            case 94: return satyr;
+            case 95: return quillboar;
+            case 96: return murloc;
             case 54: return naga;
             case 55: return tuskarr;
             case 56:
@@ -1456,19 +1471,23 @@ namespace
             case 77: return L"EsteriaBansheeTextures.bin";
             case 78: return L"EsteriaFacelessTextures.bin";
             case 79: return L"EsteriaQirajiTextures.bin";
-            case 80: return L"EsteriaDreadlordTextures.bin";
-            case 81: return L"EsteriaWretchedTextures.bin";
-            case 82: return L"EsteriaLichTextures.bin";
-            case 83: return L"EsteriaSurekiTextures.bin";
+            case 81: return L"EsteriaDreadlordTextures.bin";
+            case 83: return L"EsteriaWretchedTextures.bin";
+            case 89: return L"EsteriaLichTextures.bin";
+            case 80: return L"EsteriaSurekiTextures.bin";
             case 84: return L"EsteriaFungarianTextures.bin";
             case 85: return L"EsteriaSporelingTextures.bin";
             case 86: return L"EsteriaStormforgedTextures.bin";
-            case 87: return L"EsteriaTitanTextures.bin";
-            case 88: return L"EsteriaMoguTextures.bin";
-            case 89: return L"EsteriaMoargTextures.bin";
-            case 90: return L"EsteriaNerubianTextures.bin";
+            case 82: return L"EsteriaTitanTextures.bin";
+            case 90: return L"EsteriaMoguTextures.bin";
+            case 87: return L"EsteriaMoargTextures.bin";
+            case 88: return L"EsteriaNerubianTextures.bin";
             case 91: return L"EsteriaLostOneTextures.bin";
             case 92: return L"EsteriaSnagtoothTextures.bin";
+            case 93: return L"EsteriaTortollanTextures.bin";
+            case 94: return L"EsteriaSatyrTextures.bin";
+            case 95: return L"EsteriaQuillboarTextures.bin";
+            case 96: return L"EsteriaMurlocTextures.bin";
             case 66: return L"EsteriaTarasekTextures.bin";
             case 69:
             case 70: return L"EsteriaDrakonidTextures.bin";
@@ -1501,19 +1520,23 @@ namespace
             case 77: return "Banshee";
             case 78: return "Faceless";
             case 79: return "Qiraji";
-            case 80: return "Dreadlord";
-            case 81: return "Wretched";
-            case 82: return "Lich";
-            case 83: return "Sureki";
+            case 81: return "Dreadlord";
+            case 83: return "Wretched";
+            case 89: return "Lich";
+            case 80: return "Sureki";
             case 84: return "Fungarian";
             case 85: return "Sporeling";
             case 86: return "Stormforged";
-            case 87: return "Titan";
-            case 88: return "Mogu";
-            case 89: return "Moarg";
-            case 90: return "Nerubian";
+            case 82: return "Titan";
+            case 90: return "Mogu";
+            case 87: return "Moarg";
+            case 88: return "Nerubian";
             case 91: return "LostOne";
             case 92: return "Snagtooth";
+            case 93: return "Tortollan";
+            case 94: return "Satyr";
+            case 95: return "Quillboar";
+            case 96: return "Murloc";
             default: return "Haranir";
         }
     }
@@ -2059,6 +2082,9 @@ bool EsteriaRestoreUnitLook(void* unit, unsigned char* out)
     HighmountainGeometry(character);
     return true;
 }
+
+// Textures only CoA Custom's skin banks hold are served to every loader, not just the pack-race binding.
+static bool const kvBankFileHook = (g_sfileBankFileHook = KvBankFile, true);
 
 void EsteriaRegisterExtra()
 {
