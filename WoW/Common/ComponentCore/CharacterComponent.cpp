@@ -278,7 +278,9 @@ HTEXTURECACHE CCharacterComponent::LoadItemComponentTexture(const ItemDisplayInf
     SStrPrintf(s_path, sizeof(s_path), "Item\\TextureComponents\\%s\\%s_%s.blp", s_componentSections[section], displayRec->m_texture[section], s_fileDecorations[2]);
 
     if (!SFile::FileExists(s_path)) {
-        s_path[strlen(s_path) - 5] = s_fileDecorations[ItemArtSex(this->m_data.m_preferences)][0];
+        // CoA: the Qiraji female (race 88) wears the male body textures: the female ones paint a cleavage/cups on her flat chest.
+        const bool qirajiFemale = this->m_data.m_preferences.m_raceID == 88 && this->m_data.m_preferences.m_sexID == 1;
+        s_path[strlen(s_path) - 5] = s_fileDecorations[qirajiFemale ? 0 : ItemArtSex(this->m_data.m_preferences)][0];
     }
 
     return TextureCacheCreateTexture(s_path);
