@@ -841,7 +841,9 @@ int32_t CM2Model::IsDrawable(int32_t wait, int32_t recursive) {
         }
 
         for (uint32_t i = 0; i < this->m_shared->m_data->m_textures.m_count; i++) {
-            if (this->m_textures[i] && !TextureGetGxTex(this->m_textures[i], wait, nullptr)) {
+            // CoA: a texture whose load finished without a GxTex (missing file) never becomes ready; waiting on it kept the
+            // unit-frame portrait and the creator helmets of custom races from ever drawing (the world draw skips it anyway).
+            if (this->m_textures[i] && !TextureGetGxTex(this->m_textures[i], wait, nullptr) && !TextureIsLoaded(this->m_textures[i])) {
                 return 0;
             }
         }
