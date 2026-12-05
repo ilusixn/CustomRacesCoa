@@ -420,6 +420,12 @@ int32_t CM2Shared::SetIndices() {
             uint32_t start = M2EsteriaWideSource(&this->m_skinData->m_skinSections[i], this->m_skinData); // CoA: orig patch 0x83619F
             uint16_t offset = sharedVertices ? 0 : static_cast<uint16_t>(-section->m_vertexStart);
 
+            // CoA (CoA Custom 2.0.4): bad data in a custom race model wrote past the index buffer; such a section is emptied.
+            uint32_t const indexTotal = this->m_instances * this->m_skinData->m_indices.m_count;
+            if (start + section->m_indexCount > this->m_skinData->m_indices.m_count || indexStart + this->m_instances * section->m_indexCount > indexTotal) {
+                section->m_indexCount = 0;
+            }
+
             for (uint32_t instance = 0; instance < this->m_instances; instance++) {
                 for (uint32_t j = 0; j < section->m_indexCount; j++) {
                     indices[j] = offset + this->m_skinData->m_indices[start + j];

@@ -3594,7 +3594,19 @@ void CCharacterComponent::GeosRenderPrep() {
         if (this->m_itemDisplayID[ITEMSLOT_BOOTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_BOOTS], &rec) && rec.m_geosetGroup[0]) {
             this->m_data.m_model->SetGeometryVisible(501, 599, 0);
             this->m_data.m_model->SetGeometryVisible(901, 901, 1);
-            this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[0] + 501, rec.m_geosetGroup[0] + 501, 1);
+            // CoA (CoA Custom 2.0.5): custom race models often lack the tall-boot meshes (504+); a missing mesh hid the legs.
+            uint32_t bootId = rec.m_geosetGroup[0] + 501;
+            CM2Model* bootModel = this->m_data.m_model;
+            if ((bootModel->m_fFlags & 1) && bootModel->m_shared && bootModel->m_shared->m_skinData) {
+                M2SkinProfile* bootSkin = bootModel->m_shared->m_skinData;
+                while (bootId > 501) {
+                    bool found = false;
+                    for (uint32_t i = 0; i < bootSkin->m_skinSections.m_count && !found; i++) found = (bootSkin->m_skinSections[i].m_skinSectionId & 0xFFFF) == bootId;
+                    if (found) break;
+                    bootId--;
+                }
+            }
+            this->m_data.m_model->SetGeometryVisible(bootId, bootId, 1);
         } else if (this->m_itemDisplayID[ITEMSLOT_PANTS] && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_PANTS], &rec) && rec.m_geosetGroup[1] && !(this->m_flags & 0x20)) {
             this->m_data.m_model->SetGeometryVisible(rec.m_geosetGroup[1] + 901, rec.m_geosetGroup[1] + 901, 1);
         } else {
@@ -5816,7 +5828,8 @@ void CCharacterComponent::AddItemBySlot(INVENTORY_SLOTS invSlot, int32_t display
             break;
 
         case INVSLOT_BACK:
-            this->AddItem(ITEMSLOT_CAPE, displayID, itemVisual);
+            if (this->m_data.m_preferences.m_raceID != 97) // CoA (CoA Custom 2.0.5): the Saberon model shows no cloak
+                this->AddItem(ITEMSLOT_CAPE, displayID, itemVisual);
             break;
 
         case INVSLOT_TABARD:

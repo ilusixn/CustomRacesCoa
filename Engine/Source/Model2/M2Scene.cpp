@@ -7,6 +7,11 @@
 #include <cstring>
 #include <new>
 #include <xmmintrin.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <cstdio>
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Base/ObjectAlloc.h"
 #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
@@ -256,6 +261,26 @@ CM2Model* CM2ModelHeap::New() {
     return model;
 }
 
+// CoA (CoA Custom 2.0.4): a model with unusable animation arrays killed the client from this worker thread; it keeps its
+// last pose for the frame, and the first few are logged by file name.
+static void AnimateGuarded(CM2Scene* scene, CM2Model* model) {
+    __try {
+        if (model->m_fFlags & 0x1000) {
+            model->AnimateMTSimple(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+        } else {
+            model->AnimateMT(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        static volatile LONG logged = 0;
+        if (InterlockedIncrement(&logged) <= 40) {
+            if (FILE* file = fopen("Logs/AnimSkip.log", "a")) {
+                fprintf(file, "animate skipped: %s\n", model->m_shared ? model->m_shared->m_fileName : "?");
+                fclose(file);
+            }
+        }
+    }
+}
+
 // VERIFY: f41c995e auto
 // OFFSET: 0x0081CE70
 void CM2Scene::AnimateThread(void* param) {
@@ -272,11 +297,7 @@ void CM2Scene::AnimateThread(void* param) {
             continue;
         }
 
-        if (model->m_fFlags & 0x1000) {
-            model->AnimateMTSimple(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
-        } else {
-            model->AnimateMT(&scene->m_view, C3Vector(1.0f, 1.0f, 1.0f), C3Vector(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
-        }
+        AnimateGuarded(scene, model);
     }
 }
 
