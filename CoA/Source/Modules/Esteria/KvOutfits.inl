@@ -1161,10 +1161,14 @@ void KvPackBind(void* character, void* instance, unsigned race, Fields const& fi
         }
         if (!selected)
             continue;
+        // Tortollan, Quillboar and Murloc draw part of the body from slot 12 too (il's 2.0.7 client binds the skin twice).
+        bool const twice = record.target == 11 && (race == 93 || race == 95 || race == 96);
         if (void* packed = KvPackTexture(record.path))
         {
             KvLog("pack: race %u gender %u slot %u %s bound from the pack bank", race, realGender, record.target, record.path);
             N_825260(instance, record.target, packed);
+            if (twice)
+                N_825260(instance, 12, packed);
             continue;
         }
         void* texture = N_4E8D30(record.path, nullptr);
@@ -1172,6 +1176,8 @@ void KvPackBind(void* character, void* instance, unsigned race, Fields const& fi
         if (texture)
         {
             N_825260(instance, record.target, texture);
+            if (twice)
+                N_825260(instance, 12, texture);
             N_47BF30(texture);
         }
     }

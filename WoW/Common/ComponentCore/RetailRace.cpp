@@ -1169,6 +1169,16 @@ void FitLowerAttachments(CCharacterComponent* character) {
         const uint16_t helm = data->m_attachmentIndicesById[ATTACH_HELM];
         if (helm < data->m_attachments.m_count) headHeight = std::clamp(data->m_attachments[helm].m_position.z, 1.52f, 3.04f);
     }
+    // A collection piece whose socket the model lacks hangs at the origin, by the neck (Tortollan, CoA Custom 2.0.7): drop it.
+    for (CM2Model* piece = parent->m_attachList, *after = nullptr; piece; piece = after) {
+        after = piece->m_attachNext;
+        if (!IsCollectionPiece(piece)) continue;
+        const uint32_t id = piece->m_attachmentId;
+        const uint16_t socket = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
+        if (socket < data->m_attachments.m_count && data->m_attachments[socket].m_bone < data->m_bones.m_count) continue;
+        Log("collection piece %s race %u: removed (no socket %u)", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(id));
+        piece->DetachFromParent();
+    }
     for (CM2Model* foot = parent->m_attachList, *after = nullptr; foot; foot = after) {
         after = foot->m_attachNext;
         if (foot->m_attachmentId < 54 || foot->m_attachmentId > 57 || !IsCollectionPiece(foot)) continue;
