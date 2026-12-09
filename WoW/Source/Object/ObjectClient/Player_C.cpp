@@ -159,6 +159,7 @@
 #include "WoW/Source/Ui/WorldFrame.h"
 #include "WoW/Source/UIUtil/PortraitButton.h"
 #include "CoA/Source/Modules/InitHooks.h"
+#include "CoA/Source/Modules/Housing/HousingHost.h"
 
 struct GUILDUPDATETIMESTAMP {
     /* 0000 */ uint32_t m_guildId;
@@ -13610,6 +13611,7 @@ void CGPlayer_C::DestructActivePlayer() {
 
         CGGameUI::LeaveWorld();
         CoA::Esteria::LeaveWorld();
+        CoA::Housing::LeaveWorld();
     }
 
     for (uint32_t i = 0; i < 1002; i++) {

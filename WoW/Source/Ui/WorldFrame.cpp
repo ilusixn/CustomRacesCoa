@@ -115,6 +115,7 @@
 #include "WoW/Source/WorldClient/HD/HdGrade.h" // HD: hdGrade cvar
 #include "WoW/Source/WorldClient/HD/HdGI.h" // HD: hdGI cvar
 #include "WoW/Source/WorldClient/HD/HdContactShadow.h" // HD: hdContactShadow cvar
+#include "CoA/Source/Modules/Housing/HousingHost.h"
 #ifdef WOWDECOMP_VULKAN
 // HD: wrappers in GxVulkan (hd/HdVulkanFog, HdVulkanBloom, HdVulkanGrade); each runs the original D3D9 effect off Vulkan.
 namespace HD::VulkanFog { void BeginWorld(); void EndWorld(); void FinishWorld(); }
@@ -1905,6 +1906,7 @@ void CGWorldFrame::OnWorldRender() {
     }
 
     LuxHook(&LuxCallbacks::glareEnd);
+    CoA::Housing::WorldRendered();  // not in the original: the housing editor's gizmo, over the finished world
 
     PlayerNameUpdateLate();
 #ifdef WOWDECOMP_FSR
@@ -2109,6 +2111,7 @@ void CGWorldFrame::OnWorldUpdate() {
     float elapsedSec = this->m_elapsedSec;
     LivingWind::Update(elapsedSec);    // not in the original binary: the world wind, before the world is animated
     SurfaceCover::Update(elapsedSec);  // not in the original binary: the snow patch around the player and its trenches
+    CoA::Housing::Update(elapsedSec);  // not in the original binary: housing ghost, bounds and hello
     CGPlayer_C* player = static_cast<CGPlayer_C*>(ClntObjMgrObjectPtr(ClntObjMgrGetActivePlayer(), TYPE_PLAYER, __FILE__, __LINE__));
 
     if (CGUnit_C::s_activeMover) {

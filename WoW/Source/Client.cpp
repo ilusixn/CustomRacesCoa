@@ -124,6 +124,7 @@
 #include "WoW/Source/WowSysMessageOutput.h"
 #include "GameVersion.h"
 #include "CoA/Source/Runtime/Log.h"
+#include "CoA/Source/Modules/Housing/HousingHost.h"
 #include "WoW/Source/WorldClient/HD/HdCataRenderPerf.h" // HD: hdCataRenderPerf
 
 namespace {
@@ -989,6 +990,7 @@ static int32_t LoadNewWorld(const void* data, void* param) {
 // OFFSET: 0x00403D10
 static int32_t Packet_SMSG_NEW_WORLD(void* param, NETMESSAGE msgId, uint32_t time, CDataStore* msg) {
     msg->Get(s_zoneID);
+    CoA::Housing::MapLoaded(s_zoneID);  // not in the original: housing says hello once the new map is in
     msg->Get(s_spawnPosition.x);
     msg->Get(s_spawnPosition.y);
     msg->Get(s_spawnPosition.z);
@@ -1019,6 +1021,7 @@ static int32_t Packet_SMSG_LOGIN_VERIFY_WORLD(void* param, NETMESSAGE msgId, uin
     // CoA: AscAttachMisc.cpp:FUN_10a4f080 (orig hook 0x403DE0) -- an empty CMSG 0x53B, then the auto-quest pop-ups and
     // chat checks are emptied.
     CoA::AttachMisc::LoginVerifyWorld();
+    CoA::Housing::MapLoaded(0);  // not in the original: housing says hello once the world is in
 
     uint32_t zoneID;
     C3Vector position = { 0.0f, 0.0f, 0.0f };
@@ -1372,6 +1375,7 @@ void ClientInitializeGame(uint32_t mapId, C3Vector position) {
     ClientServices::SetMessageHandler(SMSG_PLAYED_TIME, Packet_SMSG_PLAYED_TIME, nullptr);
     ClientServices::SetMessageHandler(SMSG_NEW_WORLD, Packet_SMSG_NEW_WORLD, nullptr);
     CoA::Esteria::NetInit(); // CoA: Esteria extension opcodes 0x523 / 0x524 / 0x526
+    CoA::Housing::NetInit(); // not in the original: housing opcodes (HousingWire.h)
     ClientServices::SetMessageHandler(SMSG_TRANSFER_PENDING, Packet_SMSG_TRANSFER_PENDING, nullptr);
     ClientServices::SetMessageHandler(SMSG_TRANSFER_ABORTED, Packet_SMSG_TRANSFER_ABORTED, nullptr);
     ClientServices::SetMessageHandler(SMSG_LOGIN_VERIFY_WORLD, Packet_SMSG_LOGIN_VERIFY_WORLD, nullptr);

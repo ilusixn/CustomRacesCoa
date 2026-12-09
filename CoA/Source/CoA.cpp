@@ -15,6 +15,7 @@
 #include "Engine/Source/Storm/H/storm.h"
 #include "CoA/Source/Runtime/Logger.h"
 #include "CoA/Source/Runtime/LuaReg.h"
+#include "CoA/Source/Modules/Housing/HousingHost.h"
 
 extern void (*g_luaBaseOpenedHook)(lua_State* L);
 extern const char** (*g_createEventsHook)(const char** names, uint32_t& count);
@@ -89,6 +90,7 @@ static const CoA::Module s_modules[] = {
     { "SpellApi", CoA::SpellApi::Init },
     { "Appearance", CoA::Appearance::Init },
     { "Esteria", CoA::Esteria::Init },
+    { "Housing", CoA::Housing::Init },   // not in the original: Hearth & Home housing (docs/2026-12-09-housing.md)
     { "ObjectAddon", CoA::ObjectAddon::Init },
     { "AuraAmounts", CoA::AuraAmounts::Init },
     { "GameMode", CoA::GameMode::Init },
