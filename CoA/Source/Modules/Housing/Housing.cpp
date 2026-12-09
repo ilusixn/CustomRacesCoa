@@ -10,6 +10,7 @@
 #include "Engine/Source/Retail/RetailLookWire.h"
 #include "WoW/Common/ComponentCore/RetailRace.h"
 #include "CoA/Source/Modules/Housing/HousingHost.h"
+#include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/LoadingScreen.h"
 #include "WoW/Source/Object/ObjectClient/Player_C.h"
 #include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
@@ -189,8 +190,16 @@ constexpr uint32_t WmoDecorBit = 0x80000000u;
 // A model_fdid with this bit (and not the WMO bit) is an Esteria-made model, not a ...
 // (full note: docs/2026-12-09-housing.md H-1)
 constexpr uint32_t CustomDecorBit = 0x40000000u;
+// A model_fdid with this bit is a Hearth & Home camp or plot piece: the rest is its GameObjectDisplayInfo id.
+constexpr uint32_t GoDisplayBit = 0x20000000u;
+
+std::string GoDisplayModelPath(uint32_t fdid) {
+    GameObjectDisplayInfoRec const* display = g_gameObjectDisplayInfoDB.GetRecord(int32_t(fdid & ~(WmoDecorBit | GoDisplayBit)));
+    return display && display->m_modelName ? display->m_modelName : "";
+}
 
 std::string DecorModelPath(uint32_t fdid) {
+    if ((fdid & GoDisplayBit) && !(fdid & WmoDecorBit)) return GoDisplayModelPath(fdid);
     if ((fdid & CustomDecorBit) && !(fdid & WmoDecorBit)) {
         switch (fdid & ~CustomDecorBit) {
             case 1: return "World\\Esteria\\Arcade\\LionheartArcade.m2";
@@ -262,7 +271,8 @@ C44Matrix BoundsMatrix() {
                           (s_state.boundsMax[1] - s_state.boundsMin[1]) / 2 / PlotBoundsHalfY, 1));
     matrix.d0 = (s_state.boundsMin[0] + s_state.boundsMax[0]) / 2;
     matrix.d1 = (s_state.boundsMin[1] + s_state.boundsMax[1]) / 2;
-    matrix.d2 = s_state.boundsMin[2] + 10; // the server's box runs from 10 yd below the plot's house spot
+    // the server's box runs from 10 yd below the plot's house spot, or 25 below a camp's or Hearth & Home plot's middle
+    matrix.d2 = s_state.boundsMin[2] + (s_state.house[9] == 0 ? 25 : 10);
     return matrix;
 }
 
@@ -392,7 +402,7 @@ void SendNextEdit() {
     if (!w.Send(CMSG_EDIT)) {
         s_inFlightSeq = 0;
         s_queue.clear();
-        Signal("ESTERIA_HOUSING_RESULT", "%d%d%d", int(Internal), int(e.op), 0);
+        Signal("HEARTH_AND_HOME_RESULT", "%d%d%d", int(Internal), int(e.op), 0);
     }
 }
 
@@ -410,7 +420,7 @@ int32_t ReceiveHello(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     s_snapDegrees = snap > 0 && snap < 360 ? snap : 15;
     HousingHost::Log("Housing: server proto %u enabled %u catalog %u maxDecor %u", proto, enabled, catalogVersion, maxDecor);
     if (s_available) RequestCatalog(0);
-    Signal("ESTERIA_HOUSING_AVAILABLE");
+    Signal("HEARTH_AND_HOME_AVAILABLE");
     return 1;
 }
 
@@ -441,7 +451,7 @@ int32_t ReceiveCatalog(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     }
     s_catalog = std::move(s_catalogNext);
     s_catalogNext.clear();
-    Signal("ESTERIA_HOUSING_CATALOG");
+    Signal("HEARTH_AND_HOME_CATALOG");
     return 1;
 }
 
@@ -470,7 +480,7 @@ int32_t ReceiveState(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     next.outdoors = outdoors != 0;
     if (!next.inHouse) s_queue.clear();
     s_state = std::move(next);
-    Signal("ESTERIA_HOUSING_STATE");
+    Signal("HEARTH_AND_HOME_STATE");
     return 1;
 }
 
@@ -496,7 +506,7 @@ int32_t ReceiveAck(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     }
     HousingHost::Log("Housing: edit seq %u op %u -> result %u revision %u placed %llu", seq, op, result, revision,
         static_cast<unsigned long long>(placedId));
-    Signal("ESTERIA_HOUSING_RESULT", "%d%d%d", int(result), int(op), int(placedId));
+    Signal("HEARTH_AND_HOME_RESULT", "%d%d%d", int(result), int(op), int(placedId));
     SendNextEdit();
     return 1;
 }
@@ -545,7 +555,7 @@ int32_t ReceivePlot(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     if (!r.Done()) return 0;
     next.valid = true;
     s_plot = std::move(next);
-    Signal("ESTERIA_HOUSING_PLOT");
+    Signal("HEARTH_AND_HOME_PLOT");
     return 1;
 }
 
@@ -599,7 +609,7 @@ int32_t ReceiveNeighborhood(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     if (!r.Done()) return 0;
     next.valid = true;
     s_neighborhood = std::move(next);
-    Signal("ESTERIA_HOUSING_NEIGHBORHOOD");
+    Signal("HEARTH_AND_HOME_NEIGHBORHOOD");
     return 1;
 }
 
@@ -646,7 +656,7 @@ int32_t ReceiveLayout(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     if (!r.Done()) return 0;
     next.valid = true;
     s_layout = std::move(next);
-    Signal("ESTERIA_HOUSING_LAYOUT");
+    Signal("HEARTH_AND_HOME_LAYOUT");
     return 1;
 }
 
@@ -655,7 +665,7 @@ std::string s_commerce;
 
 int32_t ReceiveCommerce(void*, NETMESSAGE, uint32_t, CDataStore* message) {
     Reader r(message);
-    if (r.Get(s_commerce)) Signal("ESTERIA_HOUSING_COMMERCE");
+    if (r.Get(s_commerce)) Signal("HEARTH_AND_HOME_COMMERCE");
     return 1;
 }
 
@@ -700,20 +710,20 @@ bool FromHex(char const* text, uint8_t* out, size_t size) {
     return true;
 }
 
-// EsteriaHousing_SetMerchant("hex guid")
+// HearthAndHome_SetMerchant("hex guid")
 int32_t SetMerchant(lua_State* L) {
     s_merchant = std::strtoull(luaL_checkstring(L, 1), nullptr, 16);
     s_merchantBody = BodyShape::Values();
     return 0;
 }
 
-// EsteriaHousing_MerchantEA("EA_GET", option, ...): the character creator's option commands, on the merchant.
+// HearthAndHome_MerchantEA("EA_GET", option, ...): the character creator's option commands, on the merchant.
 int32_t MerchantEA(lua_State* L) {
     int const results = RetailRaceCycleCommand(L, MerchantComponent(), luaL_checkstring(L, 1));
     return results < 0 ? 0 : results;
 }
 
-// EsteriaHousing_MerchantBody(["BS:hex"]) -> the body code; with one, applies it. The code is the sliders' own preset format.
+// HearthAndHome_MerchantBody(["BS:hex"]) -> the body code; with one, applies it. The code is the sliders' own preset format.
 int32_t MerchantBody(lua_State* L) {
     if (lua_isstring(L, 1)) {
         char const* code = lua_tostring(L, 1);
@@ -730,7 +740,7 @@ int32_t MerchantBody(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_MerchantSlider("Height"[, value]) -> value
+// HearthAndHome_MerchantSlider("Height"[, value]) -> value
 int32_t MerchantSlider(lua_State* L) {
     char const* name = luaL_checkstring(L, 1);
     int32_t const found = BodyShape::FindSlider(name);
@@ -743,7 +753,7 @@ int32_t MerchantSlider(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_MerchantLook() -> hex of the look to save, nil until the merchant has finished loading
+// HearthAndHome_MerchantLook() -> hex of the look to save, nil until the merchant has finished loading
 int32_t MerchantLook(lua_State* L) {
     CharacterRetailLook::Look look;
     if (!RetailRaceCaptureLook(MerchantComponent(), look)) return 0;
@@ -846,7 +856,7 @@ bool Transform(lua_State* L, int first, PendingEdit& e) {
 int32_t Place(lua_State* L) {
     PendingEdit e;
     e.op = OpPlace;
-    if (!lua_isnumber(L, 1) || !Transform(L, 2, e)) return luaL_error(L, "Usage: EsteriaHousing_Place(decorId, x, y, z, yawDegrees | qx, qy, qz, qw, scale)");
+    if (!lua_isnumber(L, 1) || !Transform(L, 2, e)) return luaL_error(L, "Usage: HearthAndHome_Place(decorId, x, y, z, yawDegrees | qx, qy, qz, qw, scale)");
     e.decorId = uint32_t(lua_tonumber(L, 1));
     return Queue(L, e);
 }
@@ -854,7 +864,7 @@ int32_t Place(lua_State* L) {
 int32_t Move(lua_State* L) {
     PendingEdit e;
     e.op = OpMove;
-    if (!lua_isnumber(L, 1) || !Transform(L, 2, e)) return luaL_error(L, "Usage: EsteriaHousing_Move(placedId, x, y, z, yawDegrees | qx, qy, qz, qw, scale)");
+    if (!lua_isnumber(L, 1) || !Transform(L, 2, e)) return luaL_error(L, "Usage: HearthAndHome_Move(placedId, x, y, z, yawDegrees | qx, qy, qz, qw, scale)");
     e.placedId = uint64_t(lua_tonumber(L, 1));
     return Queue(L, e);
 }
@@ -862,7 +872,7 @@ int32_t Move(lua_State* L) {
 int32_t Remove(lua_State* L) {
     PendingEdit e;
     e.op = OpRemove;
-    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: EsteriaHousing_Remove(placedId)");
+    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: HearthAndHome_Remove(placedId)");
     e.placedId = uint64_t(lua_tonumber(L, 1));
     return Queue(L, e);
 }
@@ -947,34 +957,34 @@ int32_t GetPlot(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_SetSurfaceSnap(on): whether placing lands on decor (tables, shelves) as well as floors and walls.
+// HearthAndHome_SetSurfaceSnap(on): whether placing lands on decor (tables, shelves) as well as floors and walls.
 int32_t SetSurfaceSnap(lua_State* L) {
     s_snapSurfaces = lua_toboolean(L, 1) != 0;
     return 0;
 }
 
-// EsteriaHousing_SetPlotSpot(spot, type): what stands on that wall or roof spot (as GetPlot lists them); 0 empties it.
+// HearthAndHome_SetPlotSpot(spot, type): what stands on that wall or roof spot (as GetPlot lists them); 0 empties it.
 int32_t SetPlotSpot(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionPlotSpot).Put<uint8_t>(uint8_t(luaL_checknumber(L, 1) - 1))
         .Put<uint8_t>(uint8_t(luaL_checknumber(L, 2))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_SetPlotPart(type, component): swaps that part of your plot's house (plot window open); 0 is the default.
+// HearthAndHome_SetPlotPart(type, component): swaps that part of your plot's house (plot window open); 0 is the default.
 int32_t SetPlotPart(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionPlotFixture).Put<uint8_t>(uint8_t(luaL_checknumber(L, 1)))
         .Put<uint32_t>(uint32_t(luaL_checknumber(L, 2))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_SetPlotStyle(style): rebuilds your plot's house in that exterior style (plot window open).
+// HearthAndHome_SetPlotStyle(style): rebuilds your plot's house in that exterior style (plot window open).
 int32_t SetPlotStyle(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionPlotStyle).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_PlacePlotHouse(dx, dy, turnDegrees[, dz, scale]): where your house stands, yd north (dx), west (dy) and up
+// HearthAndHome_PlacePlotHouse(dx, dy, turnDegrees[, dz, scale]): where your house stands, yd north (dx), west (dy) and up
 // (dz) of its spot, and its size. From the plot window, or the outdoor editor's handles while you stand on your plot.
 int32_t PlacePlotHouse(lua_State* L) {
     float const dz = lua_isnumber(L, 4) ? float(lua_tonumber(L, 4)) : 0.0f;
@@ -1097,13 +1107,13 @@ int32_t GetNeighborhood(lua_State* L) {
 
 uint32_t OptId(lua_State* L, int index) { return lua_isnumber(L, index) ? uint32_t(lua_tonumber(L, index)) : 0; }
 
-// EsteriaHousing_RequestNeighborhood([hood]): the window for that neighborhood (default: the one you are in, else yours).
+// HearthAndHome_RequestNeighborhood([hood]): the window for that neighborhood (default: the one you are in, else yours).
 int32_t RequestNeighborhood(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionNeighborhood).Put<uint32_t>(OptId(L, 1)).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_TravelNeighborhood([hood]): to its entry (default: your own neighborhood).
+// HearthAndHome_TravelNeighborhood([hood]): to its entry (default: your own neighborhood).
 int32_t TravelNeighborhood(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionTravelNeighborhood).Put<uint32_t>(OptId(L, 1)).Send(CMSG_ACTION));
     return 1;
@@ -1111,8 +1121,8 @@ int32_t TravelNeighborhood(lua_State* L) {
 
 int32_t TravelBack(lua_State* L) { return SendAction(L, ActionTravelBack); }
 
-// EsteriaHousing_SetHouseAccess(house, party, friends, guild, everyone): who may visit that house of yours. The answer
-// is another ESTERIA_HOUSING_NEIGHBORHOOD.
+// HearthAndHome_SetHouseAccess(house, party, friends, guild, everyone): who may visit that house of yours. The answer
+// is another HEARTH_AND_HOME_NEIGHBORHOOD.
 int32_t SetHouseAccess(lua_State* L) {
     uint8_t const access = (lua_toboolean(L, 2) ? AccessParty : 0) | (lua_toboolean(L, 3) ? AccessFriends : 0)
         | (lua_toboolean(L, 4) ? AccessGuild : 0) | (lua_toboolean(L, 5) ? AccessEveryone : 0);
@@ -1121,27 +1131,27 @@ int32_t SetHouseAccess(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_TravelPlot(hood, plot): plot as GetNeighborhood gives it. The server refuses what isn't allowed.
+// HearthAndHome_TravelPlot(hood, plot): plot as GetNeighborhood gives it. The server refuses what isn't allowed.
 int32_t TravelPlot(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionTravelPlot).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .Put<uint16_t>(uint16_t(luaL_checknumber(L, 2))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_BuyPlot([house]): buy the viewed plot for a new house, or to mirror one of yours (GetPlot().choices).
+// HearthAndHome_BuyPlot([house]): buy the viewed plot for a new house, or to mirror one of yours (GetPlot().choices).
 int32_t BuyPlot(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionBuyPlot).Put<uint32_t>(OptId(L, 1)).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_SetFavorite(house, hood, on)
+// HearthAndHome_SetFavorite(house, hood, on)
 int32_t SetFavorite(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionFavorite).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .Put<uint32_t>(uint32_t(luaL_checknumber(L, 2))).Put<uint8_t>(lua_toboolean(L, 3) ? 1 : 0).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_Invite(hood, characterName) / EsteriaHousing_Uninvite(hood, account)
+// HearthAndHome_Invite(hood, characterName) / HearthAndHome_Uninvite(hood, account)
 int32_t Invite(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionInvite).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .PutString(luaL_checkstring(L, 2)).Send(CMSG_ACTION));
@@ -1154,21 +1164,21 @@ int32_t Uninvite(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_MoveNeighborhood(hood, map): 0 Founder's Point, 1 Razorwind Shores.
+// HearthAndHome_MoveNeighborhood(hood, map): 0 Founder's Point, 1 Razorwind Shores.
 int32_t MoveNeighborhood(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionHoodMap).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .Put<uint8_t>(uint8_t(luaL_checknumber(L, 2))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_BuyGuildNeighborhood(map): the Guild Master, from the guild bank.
+// HearthAndHome_BuyGuildNeighborhood(map): the Guild Master, from the guild bank.
 int32_t BuyGuildNeighborhood(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionBuyGuildHood).Put<uint8_t>(uint8_t(luaL_checknumber(L, 1)))
         .Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_SetGuildRankRights(rank, buy, invite, manage): rank 1.. (as GuildControlGetRankName(rank + 1)).
+// HearthAndHome_SetGuildRankRights(rank, buy, invite, manage): rank 1.. (as GuildControlGetRankName(rank + 1)).
 int32_t SetGuildRankRights(lua_State* L) {
     uint8_t const rights = (lua_toboolean(L, 2) ? RightBuy : 0) | (lua_toboolean(L, 3) ? RightInvite : 0)
         | (lua_toboolean(L, 4) ? RightManage : 0);
@@ -1179,7 +1189,7 @@ int32_t SetGuildRankRights(lua_State* L) {
 
 int32_t MoveOut(lua_State* L) { return SendAction(L, ActionMoveOut); }
 
-// EsteriaHousing_EnterHouse(house): into one of your houses, wherever you are (as travel allows).
+// HearthAndHome_EnterHouse(house): into one of your houses, wherever you are (as travel allows).
 int32_t EnterHouse(lua_State* L) {
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionEnterHouse).Put<uint32_t>(uint32_t(luaL_checknumber(L, 1)))
         .Send(CMSG_ACTION));
@@ -1188,10 +1198,10 @@ int32_t EnterHouse(lua_State* L) {
 int32_t EnterPlot(lua_State* L) { return SendAction(L, ActionEnterPlot); }
 int32_t RemoveRoom(lua_State* L) { return SendAction(L, ActionRemoveRoom); }
 
-// EsteriaHousing_AddRoom(room, piece, kind): room and piece as GetLayout's sockets give them.
+// HearthAndHome_AddRoom(room, piece, kind): room and piece as GetLayout's sockets give them.
 int32_t AddRoom(lua_State* L) {
     if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2) || !lua_isnumber(L, 3))
-        return luaL_error(L, "Usage: EsteriaHousing_AddRoom(room, piece, kind)");
+        return luaL_error(L, "Usage: HearthAndHome_AddRoom(room, piece, kind)");
     lua_pushboolean(L, s_available && s_state.isOwner && Writer().Put<uint8_t>(ActionAddRoom)
         .Put<uint8_t>(uint8_t(lua_tonumber(L, 1))).Put<uint8_t>(uint8_t(lua_tonumber(L, 2)))
         .Put<uint32_t>(uint32_t(lua_tonumber(L, 3))).Send(CMSG_ACTION));
@@ -1257,7 +1267,7 @@ int32_t GetLayout(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_Upgrade("floors" | "decor"): buys the house's next floor or decor budget step.
+// HearthAndHome_Upgrade("floors" | "decor"): buys the house's next floor or decor budget step.
 int32_t UpgradeHouse(lua_State* L) {
     char const* what = luaL_checkstring(L, 1);
     uint8_t const kind = !std::strcmp(what, "floors") ? UpgradeFloors : !std::strcmp(what, "decor") ? UpgradeDecor
@@ -1267,35 +1277,35 @@ int32_t UpgradeHouse(lua_State* L) {
     return 1;
 }
 
-// EsteriaHousing_StyleRoom(room, part, theme): room 0-based, part 1 walls 2 floor 3 ceiling, theme from GetLayout().themes.
+// HearthAndHome_StyleRoom(room, part, theme): room 0-based, part 1 walls 2 floor 3 ceiling, theme from GetLayout().themes.
 int32_t StyleRoom(lua_State* L) {
     if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2) || !lua_isnumber(L, 3))
-        return luaL_error(L, "Usage: EsteriaHousing_StyleRoom(room, part, theme)");
+        return luaL_error(L, "Usage: HearthAndHome_StyleRoom(room, part, theme)");
     lua_pushboolean(L, s_available && s_state.isOwner && Writer().Put<uint8_t>(ActionRoomStyle)
         .Put<uint8_t>(uint8_t(lua_tonumber(L, 1))).Put<uint8_t>(uint8_t(lua_tonumber(L, 2)))
         .Put<uint32_t>(uint32_t(lua_tonumber(L, 3))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_StairsUp(room): a stairwell's top (room 0-based) becomes another stairwell with a new top above.
+// HearthAndHome_StairsUp(room): a stairwell's top (room 0-based) becomes another stairwell with a new top above.
 int32_t StairsUp(lua_State* L) {
-    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: EsteriaHousing_StairsUp(room)");
+    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: HearthAndHome_StairsUp(room)");
     lua_pushboolean(L, s_available && s_state.isOwner && Writer().Put<uint8_t>(ActionStairsUp)
         .Put<uint8_t>(uint8_t(lua_tonumber(L, 1))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_BuyDecor(decorId, count): buys decor into storage at the catalog price.
+// HearthAndHome_BuyDecor(decorId, count): buys decor into storage at the catalog price.
 int32_t BuyDecor(lua_State* L) {
-    if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2)) return luaL_error(L, "Usage: EsteriaHousing_BuyDecor(decorId, count)");
+    if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2)) return luaL_error(L, "Usage: HearthAndHome_BuyDecor(decorId, count)");
     lua_pushboolean(L, s_available && Writer().Put<uint8_t>(ActionBuyDecor).Put<uint32_t>(uint32_t(lua_tonumber(L, 1)))
         .Put<uint16_t>(uint16_t(lua_tonumber(L, 2))).Send(CMSG_ACTION));
     return 1;
 }
 
-// EsteriaHousing_SetCeilingHidden(room, hidden): room 0-based.
+// HearthAndHome_SetCeilingHidden(room, hidden): room 0-based.
 int32_t SetCeilingHidden(lua_State* L) {
-    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: EsteriaHousing_SetCeilingHidden(room, hidden)");
+    if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: HearthAndHome_SetCeilingHidden(room, hidden)");
     lua_pushboolean(L, s_available && s_state.isOwner && Writer().Put<uint8_t>(ActionRoomCeiling)
         .Put<uint8_t>(uint8_t(lua_tonumber(L, 1))).Put<uint8_t>(lua_toboolean(L, 2) ? 1 : 0).Send(CMSG_ACTION));
     return 1;
@@ -1309,8 +1319,8 @@ int32_t GetCursorWorld(lua_State* L) {
     return 3;
 }
 
-// EsteriaHousing_SetGhost(fileDataId, yawDegrees | qx, qy, qz, qw, scale) shows the decor under the cursor;
-// EsteriaHousing_SetGhost() removes it.
+// HearthAndHome_SetGhost(fileDataId, yawDegrees | qx, qy, qz, qw, scale) shows the decor under the cursor;
+// HearthAndHome_SetGhost() removes it.
 int32_t SetGhost(lua_State* L) {
     uint32_t const fdid = lua_isnumber(L, 1) ? uint32_t(lua_tonumber(L, 1)) : 0;
     if (lua_isnumber(L, 5)) {
@@ -1332,8 +1342,8 @@ int32_t SetGhost(lua_State* L) {
     s_ghost.pinned = keep.pinned;
     s_ghost.pos = keep.pos;
     if (fdid & WmoDecorBit) {
-        std::string const path = "retail/" + std::to_string(fdid & ~WmoDecorBit) + ".wmo";
-        s_ghost.wmo = CWorld::ObjectCreate(path.c_str(), s_ghost.pos, 0, 0, 0, 0, 0, nullptr, nullptr, 0);
+        std::string const path = (fdid & GoDisplayBit) ? GoDisplayModelPath(fdid) : "retail/" + std::to_string(fdid & ~WmoDecorBit) + ".wmo";
+        s_ghost.wmo = path.empty() ? nullptr : CWorld::ObjectCreate(path.c_str(), s_ghost.pos, 0, 0, 0, 0, 0, nullptr, nullptr, 0);
         shown = fdid;
         return 0;
     }
@@ -1344,19 +1354,19 @@ int32_t SetGhost(lua_State* L) {
     return 0;
 }
 
-// EsteriaHousing_DecorModelPath(fileDataId) -> the M2 path a catalog entry previews with (custom models included).
+// HearthAndHome_DecorModelPath(fileDataId) -> the M2 path a catalog entry previews with (custom models included).
 int32_t DecorModel(lua_State* L) {
     lua_pushstring(L, DecorModelPath(uint32_t(luaL_checknumber(L, 1))).c_str());
     return 1;
 }
 
-// EsteriaHousing_ShowPlotBounds(on) shows the plot's boundary while you stand on your own plot.
+// HearthAndHome_ShowPlotBounds(on) shows the plot's boundary while you stand on your own plot.
 int32_t ShowPlotBounds(lua_State* L) {
     s_bounds.wanted = lua_toboolean(L, 1) != 0;
     return 0;
 }
 
-// EsteriaHousing_PinGhost(x, y, z) holds the ghost there (a handle drag); EsteriaHousing_PinGhost() lets it follow the
+// HearthAndHome_PinGhost(x, y, z) holds the ghost there (a handle drag); HearthAndHome_PinGhost() lets it follow the
 // cursor again.
 int32_t PinGhost(lua_State* L) {
     s_ghost.pinned = lua_isnumber(L, 3) != 0;
@@ -1407,7 +1417,7 @@ struct Gizmo {
 } s_gizmo;
 CTexture* s_white = nullptr;
 
-// EsteriaHousing_SetGizmo(mode, x, y, z, radius, hoverAxis, dragging); EsteriaHousing_SetGizmo(0) hides it.
+// HearthAndHome_SetGizmo(mode, x, y, z, radius, hoverAxis, dragging); HearthAndHome_SetGizmo(0) hides it.
 int32_t SetGizmo(lua_State* L) {
     s_gizmo.mode = lua_isnumber(L, 1) ? int(lua_tonumber(L, 1)) : 0;
     if (s_gizmo.mode && lua_isnumber(L, 4)) {
@@ -1593,7 +1603,7 @@ public:
         HousingHost::Log("Housing: edit seq %u got no answer in %.0f s", s_inFlightSeq, AckTimeout);
         s_inFlightSeq = 0;
         s_queue.clear();
-        Signal("ESTERIA_HOUSING_RESULT", "%d%d%d", int(Internal), int(op), 0);
+        Signal("HEARTH_AND_HOME_RESULT", "%d%d%d", int(Internal), int(op), 0);
     }
     void OnLeaveWorld() override { Reset(); }
 };
@@ -1617,69 +1627,69 @@ void AddHousingExtension() {
     HousingHost::RegisterMessageHandler(SMSG_LAYOUT, ReceiveLayout, nullptr);
     HousingHost::RegisterMessageHandler(SMSG_NEIGHBORHOOD, ReceiveNeighborhood, nullptr);
     HousingHost::RegisterMessageHandler(SMSG_COMMERCE, ReceiveCommerce, nullptr);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Commerce", Commerce, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetCommerce", GetCommerce, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetMerchant", SetMerchant, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MerchantEA", MerchantEA, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MerchantBody", MerchantBody, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MerchantSlider", MerchantSlider, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MerchantLook", MerchantLook, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_RaceSupported", RaceSupported, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_COMMERCE", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_IsAvailable", IsAvailable, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetState", GetState, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetCatalog", GetCatalog, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetPlayerPosition", GetPlayerPosition, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Place", Place, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Move", Move, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Remove", Remove, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Sync", Sync, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Leave", Leave, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetPlot", GetPlot, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_BuyPlot", BuyPlot, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_EnterPlot", EnterPlot, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetNeighborhood", GetNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_RequestNeighborhood", RequestNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_TravelNeighborhood", TravelNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetHouseAccess", SetHouseAccess, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetPlotPart", SetPlotPart, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetPlotSpot", SetPlotSpot, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetSurfaceSnap", SetSurfaceSnap, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_TravelBack", TravelBack, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_TravelPlot", TravelPlot, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetFavorite", SetFavorite, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Invite", Invite, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Uninvite", Uninvite, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MoveNeighborhood", MoveNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_BuyGuildNeighborhood", BuyGuildNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetGuildRankRights", SetGuildRankRights, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_MoveOut", MoveOut, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_EnterHouse", EnterHouse, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetLayout", GetLayout, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_AddRoom", AddRoom, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_RemoveRoom", RemoveRoom, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_StyleRoom", StyleRoom, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetCeilingHidden", SetCeilingHidden, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_StairsUp", StairsUp, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_BuyDecor", BuyDecor, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_Upgrade", UpgradeHouse, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetPlotStyle", SetPlotStyle, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_PlacePlotHouse", PlacePlotHouse, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetCursorWorld", GetCursorWorld, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetGhost", SetGhost, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_DecorModelPath", DecorModel, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetGhost", GetGhost, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_PinGhost", PinGhost, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_ShowPlotBounds", ShowPlotBounds, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_GetCursorRay", GetCursorRay, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterLuaFunction("EsteriaHousing_SetGizmo", SetGizmo, FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_AVAILABLE", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_CATALOG", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_STATE", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_RESULT", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_PLOT", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_LAYOUT", FRAMESCRIPT_CONTEXTS_GAME);
-    HousingHost::RegisterFrameScriptEvent("ESTERIA_HOUSING_NEIGHBORHOOD", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Commerce", Commerce, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetCommerce", GetCommerce, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetMerchant", SetMerchant, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MerchantEA", MerchantEA, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MerchantBody", MerchantBody, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MerchantSlider", MerchantSlider, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MerchantLook", MerchantLook, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_RaceSupported", RaceSupported, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_COMMERCE", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_IsAvailable", IsAvailable, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetState", GetState, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetCatalog", GetCatalog, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetPlayerPosition", GetPlayerPosition, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Place", Place, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Move", Move, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Remove", Remove, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Sync", Sync, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Leave", Leave, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetPlot", GetPlot, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_BuyPlot", BuyPlot, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_EnterPlot", EnterPlot, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetNeighborhood", GetNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_RequestNeighborhood", RequestNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_TravelNeighborhood", TravelNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetHouseAccess", SetHouseAccess, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetPlotPart", SetPlotPart, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetPlotSpot", SetPlotSpot, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetSurfaceSnap", SetSurfaceSnap, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_TravelBack", TravelBack, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_TravelPlot", TravelPlot, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetFavorite", SetFavorite, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Invite", Invite, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Uninvite", Uninvite, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MoveNeighborhood", MoveNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_BuyGuildNeighborhood", BuyGuildNeighborhood, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetGuildRankRights", SetGuildRankRights, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_MoveOut", MoveOut, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_EnterHouse", EnterHouse, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetLayout", GetLayout, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_AddRoom", AddRoom, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_RemoveRoom", RemoveRoom, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_StyleRoom", StyleRoom, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetCeilingHidden", SetCeilingHidden, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_StairsUp", StairsUp, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_BuyDecor", BuyDecor, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_Upgrade", UpgradeHouse, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetPlotStyle", SetPlotStyle, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_PlacePlotHouse", PlacePlotHouse, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetCursorWorld", GetCursorWorld, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetGhost", SetGhost, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_DecorModelPath", DecorModel, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetGhost", GetGhost, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_PinGhost", PinGhost, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_ShowPlotBounds", ShowPlotBounds, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_GetCursorRay", GetCursorRay, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterLuaFunction("HearthAndHome_SetGizmo", SetGizmo, FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_AVAILABLE", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_CATALOG", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_STATE", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_RESULT", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_PLOT", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_LAYOUT", FRAMESCRIPT_CONTEXTS_GAME);
+    HousingHost::RegisterFrameScriptEvent("HEARTH_AND_HOME_NEIGHBORHOOD", FRAMESCRIPT_CONTEXTS_GAME);
     new Maps();
     new Ticks();
     new GizmoRender();

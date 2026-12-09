@@ -17,6 +17,20 @@ if (NOT WOWDECOMP_CASCLIB_SOURCE_DIR)
     set(WOWDECOMP_CASCLIB_SOURCE_DIR "${wow_casclib_SOURCE_DIR}")
 endif ()
 
+# CoA: CDN misses read only their own bytes by HTTP range (docs/2026-12-09-retail-cdn-ranges.md).
+# GIT_CEILING_DIRECTORIES keeps git apply from treating the source as part of the CoA64 checkout.
+set(_casc_patch "${CMAKE_SOURCE_DIR}/cmake/casclib-range.patch")
+get_filename_component(_casc_parent "${WOWDECOMP_CASCLIB_SOURCE_DIR}" DIRECTORY)
+set(_casc_git ${CMAKE_COMMAND} -E env "GIT_CEILING_DIRECTORIES=${_casc_parent}" git apply --ignore-whitespace)
+execute_process(COMMAND ${_casc_git} --reverse --check "${_casc_patch}" WORKING_DIRECTORY "${WOWDECOMP_CASCLIB_SOURCE_DIR}"
+    RESULT_VARIABLE _casc_present OUTPUT_QUIET ERROR_QUIET)
+if (NOT _casc_present EQUAL 0)
+    execute_process(COMMAND ${_casc_git} "${_casc_patch}" WORKING_DIRECTORY "${WOWDECOMP_CASCLIB_SOURCE_DIR}" RESULT_VARIABLE _casc_applied)
+    if (NOT _casc_applied EQUAL 0)
+        message(FATAL_ERROR "Cannot apply cmake/casclib-range.patch to ${WOWDECOMP_CASCLIB_SOURCE_DIR}")
+    endif ()
+endif ()
+
 set(CASC_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(CASC_BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
 set(CASC_BUILD_TESTS OFF CACHE BOOL "" FORCE)

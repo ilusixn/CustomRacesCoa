@@ -9,6 +9,9 @@
 #include "Engine/Source/Retail/Ethereal.h"
 #include "Engine/Source/Retail/EtherealModel.h"
 #include <CascLib.h>
+
+// CascLib common/Sockets.h: toggling the cache closes the connections it holds.
+void sockets_set_caching(bool caching);
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -84,6 +87,10 @@ void PadBlpToPowerOfTwo(std::vector<uint8_t>& bytes) {
 bool CascFailure(std::string& error, const char* operation) {
     error = std::string(operation) + " (CascLib error " + std::to_string(GetCascError()) + ")";
     return false;
+}
+void DropIdleConnections() {
+    sockets_set_caching(false);
+    sockets_set_caching(true);
 }
 struct File {
     HANDLE handle = nullptr;
@@ -215,16 +222,21 @@ struct CascSource::Impl {
         // CascLib may satisfy a miss from its encoded disk cache or a local installation.
         // Do not claim every read is a network download.
         BusyNotice busy(kind == SourceKind::Forever ? "Forever: acquiring missing data" : "Retail: acquiring missing data", 1);
-        File file;
-        if (!OpenFile(ref, internal, file, error, lenient)) return false;
-        ULONGLONG size = 0;
-        if (!CascGetFileSize64(file.handle, &size)) return CascFailure(error, "Cannot get Retail file size");
-        if (size > 128 * 1024 * 1024) return Failure(error, "Retail file exceeds 128 MiB limit");
-        bytes.resize(static_cast<size_t>(size));
-        DWORD read = 0;
-        if (size && (!CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) || read != size)) {
-            bytes.clear();
-            return CascFailure(error, "Cannot read Retail file (missing data or encryption key)");
+        for (int attempt = 0;; ++attempt) {
+            {
+                File file;
+                if (!OpenFile(ref, internal, file, error, lenient)) return false;
+                ULONGLONG size = 0;
+                DWORD read = 0;
+                const bool sized = CascGetFileSize64(file.handle, &size);
+                if (sized && size > 128 * 1024 * 1024) return Failure(error, "Retail file exceeds 128 MiB limit");
+                if (sized) bytes.resize(static_cast<size_t>(size));
+                if (sized && (!size || (CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) && read == size))) break;
+                bytes.clear();
+                if (!online || attempt) return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");
+            }
+            // The CDN closes idle keep-alive connections and CascLib reuses them; retry once on fresh ones.
+            DropIdleConnections();
         }
         if (!cached.empty() && !WriteDecodedCache(cached, bytes, error)) { bytes.clear(); return false; }
         ++stats.acquired;

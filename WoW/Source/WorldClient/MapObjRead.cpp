@@ -6,6 +6,9 @@
 #include "Engine/Source/Storm/H/storm.h"
 #include "Engine/Source/ShaderEffect/ShaderEffect.h"
 #include <cmath>
+#include <chrono>
+#include <map>
+#include <string>
 #include "WoW/Source/WorldClient/Types.h"
 #include "WoW/Source/WorldClient/DayNight.h"
 #include "Engine/Source/Services/AsyncFile.h"
@@ -615,8 +618,15 @@ void CMapObj::ReadGroup(uint32_t index, bool preLoad) {
     SStrPrintf(strrchr(fileName, '.'), sizeof(fileName), "_%03d", index);
     strcat(fileName, ".wmo");
 
+    // A retail group the CDN did not deliver stays empty instead of crashing; it is tried again after a pause.
+    static std::map<std::string, std::chrono::steady_clock::time_point> s_missing;
+    const auto now = std::chrono::steady_clock::now();
+    const auto missing = s_missing.find(fileName);
+    if (missing != s_missing.end() && now - missing->second < std::chrono::seconds(15)) return;
+
     SFileImpl* file = nullptr;
-    CMap::SafeOpen(fileName, &file);
+    if (!CMap::SafeOpen(fileName, &file) || !file) { s_missing[fileName] = now; return; }
+    if (missing != s_missing.end()) s_missing.erase(missing);
 
     group->m_fileSize = SFileGetFileSize(file, nullptr);
     group->m_filePtr = SMemAlloc(group->m_fileSize, __FILE__, __LINE__, 0);
