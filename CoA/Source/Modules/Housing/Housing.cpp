@@ -745,9 +745,12 @@ int32_t MerchantSlider(lua_State* L) {
 
 // EsteriaHousing_MerchantLook() -> hex of the look to save, nil until the merchant has finished loading
 int32_t MerchantLook(lua_State* L) {
-    // CoA64's retail races have no look capture yet: the merchant keeps its look until the commerce step.
-    (void)L;
-    return 0;
+    CharacterRetailLook::Look look;
+    if (!RetailRaceCaptureLook(MerchantComponent(), look)) return 0;
+    uint8_t payload[CharacterRetailLook::PayloadSize];
+    CharacterRetailLook::WritePayload(payload, look);
+    lua_pushstring(L, ToHex(payload, sizeof(payload)).c_str());
+    return 1;
 }
 
 int32_t RaceSupported(lua_State* L) { lua_pushboolean(L, RetailRaceMapped(uint32_t(luaL_checknumber(L, 1)))); return 1; }
