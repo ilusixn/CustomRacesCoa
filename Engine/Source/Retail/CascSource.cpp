@@ -401,6 +401,8 @@ bool CascSource::Configure(const char* configPath, std::string& error) {
     for (const char* kind : {"listfile", "aliases"}) {
         if (values[kind].empty()) continue;
         std::ifstream csv(absolute(values[kind]));
+        // A missing aliases file (CoA Custom 2.0.7 shipped without RetailMountIcons.csv) only costs those names.
+        if (!csv && std::string(kind) == "aliases") continue;
         if (!csv) return Failure(error, "Cannot read Retail listfile/aliases");
         while (std::getline(csv, line)) {
             line = Trim(line);
