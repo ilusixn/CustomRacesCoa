@@ -23,6 +23,22 @@ using namespace CoA::Esteria::Compat;
 
 // CoA: our own races stay on 1-65; Esteria's native races live on 66+ and are translated to the ids this DLL and its
 // catalogs were built for. Every other race is not Esteria's (127).
+// CoA Custom 2.0.7 moved the Ethereal to a retail model and the Murloc to a player model; a client without 2.0.7's
+// files (beside the exe) keeps the earlier paths, or those races lose their textures.
+static bool ClientFile(wchar_t const* name)
+{
+    wchar_t path[MAX_PATH] = {};
+    if (!GetModuleFileNameW(nullptr, path, MAX_PATH))
+        return false;
+    wchar_t* slash = std::wcsrchr(path, L'\\');
+    if (!slash || slash - path + 1 + std::wcslen(name) >= MAX_PATH)
+        return false;
+    std::wcscpy(slash + 1, name);
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+static bool Client207Ethereal() { static bool const has = ClientFile(L"Data\\patch-Retail-006.MPQ"); return has; }
+static bool ClientMurloc() { static bool const has = ClientFile(L"EsteriaMurloc.bin"); return has; }
+
 unsigned RaceOf(unsigned race)
 {
     switch (race)
@@ -52,7 +68,8 @@ unsigned RaceOf(unsigned race)
         case 126: return 93; // Tortollan (Alliance, 2.0.7)
         case 117: return 94; // Satyr (Horde, 2.0.7)
         case 108: return 95; // Quillboar (Horde, 2.0.7)
-        case 30: case 31: return 96; // Murloc on its player model (2.0.7)
+        case 30: case 31: return ClientMurloc() ? 96 : 127; // Murloc on its player model (2.0.7)
+        case 109: return Client207Ethereal() ? 127 : 76; // Ethereal: 2.0.7's retail model (Retail::Ethereal::Race), else Esteria's
         case 104: return 65; // Slime Giant (Horde; id 104 wraps to Troll)
         case 101: return 61; // Venthyr (Horde; id 101 so the 32-bit race masks wrap to Undead)
         case 107: return 60; // Kyrian (Alliance; id 107 so the 32-bit race masks wrap to Draenei)
@@ -90,6 +107,8 @@ namespace
     bool HighmountainGeometry(void* character);
     bool HighmountainCycle(void* state, char const* command);
     bool PreviewAppearance(void* character, char const* command);
+    bool KvHarpyBind(void* character);
+    void KvMurlocArmor(void* character);
     bool dropdownWheelBlocked = false;
 }
 
@@ -369,6 +388,8 @@ void EsteriaGeometry(void* character)
 {
     if (!character)
         return;
+    KvHarpyBind(character);
+    KvMurlocArmor(character);
     UpdateCosmeticWing(character);
     // CoA: boots swap the shin/foot geoset group for numbers Mechagnome (67) and Naga (21) do not have, so the legs vanish
     // (Naga: a boot piece lands on the head). Hide the feet slot display for them so nothing is applied.

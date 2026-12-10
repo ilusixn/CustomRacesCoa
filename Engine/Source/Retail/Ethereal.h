@@ -8,6 +8,7 @@
 #include "Engine/Source/Tempest/CImVector.h"
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <map>
 #include <set>
 
@@ -40,7 +41,11 @@ constexpr uint32_t MechGlowColors[] = {6435135, 6435132, 6435133, 6435134, 64351
     LocalTexture+35, LocalTexture+36, LocalTexture+37, LocalTexture+38, LocalTexture+39};
 constexpr const char* MechColorNames[] = {"Red", "Black", "Magenta", "Purple", "Teal", "Umber"};
 
-inline bool Race(uint32_t) { return false; } // CoA: our Ethereal is not the Esteria retail one
+// CoA Custom 2.0.7 (race 109) ships the retail Ethereal in patch-Retail-006; older clients keep Esteria's Ethereal.
+inline bool Race(uint32_t race) {
+    static const bool shipped = [] { std::error_code ec; return std::filesystem::exists("Data/patch-Retail-006.MPQ", ec); }();
+    return race == 109 && shipped;
+}
 inline bool HidesArmor(uint32_t race, uint32_t form) {
     return Race(race) && form == Db2::appearance::FormDreadnaught;
 }

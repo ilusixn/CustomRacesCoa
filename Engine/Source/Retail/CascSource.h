@@ -57,5 +57,10 @@ private:
 CascSource& Source();
 CascSource& SourceForPath(const char* name);
 
+// CoA Custom 2.0.5+ (Kalibros, il): decoded CDN originals packed into Data\patch-Retail-*.MPQ as
+// EsteriaRetail\<product>-<build>\<locale>\<FileDataID>.bin. 0 absent, 1 found, -1 unreadable; non-null size = size only.
+using PackedAssetReader = int (*)(const char*, std::vector<uint8_t>&, std::string&, uint32_t* size);
+void SetPackedAssetReader(PackedAssetReader reader);
+
 }
 #endif

@@ -116,6 +116,19 @@ struct KvSkinBank
     std::unordered_map<std::string, KvBodySkin> cache;
 };
 
+// Whether a skin bank of a newer CoA Custom lies in the client: 2.0.7-only bindings wait for it.
+bool KvHasBank(wchar_t const* fileName)
+{
+    static std::unordered_map<std::wstring, bool> known;
+    auto found = known.find(fileName);
+    if (found != known.end())
+        return found->second;
+    FILE* file = CatalogFile(fileName);
+    if (file)
+        std::fclose(file);
+    return known[fileName] = file != nullptr;
+}
+
 KvBodySkin const* KvBankSkin(KvSkinBank& bank, wchar_t const* fileName, char const* path)
 {
     using Entry = KvSkinBank::Entry;
@@ -285,15 +298,20 @@ KvFittingMap const* KvMap(unsigned race, unsigned gender)
         if (!file)
             return nullptr;
         unsigned header[6]{};
-        bool valid = std::fread(header, sizeof(header), 1, file) == 1 && header[0] == 0x3146554e && header[1] == 1
+        bool valid = std::fread(header, sizeof(header), 1, file) == 1 && header[0] == 0x3146554e && (header[1] == 1 || header[1] == 2)
             && header[2] && header[2] <= 1024 && header[3] && header[3] <= 1024 && header[4] == 512 && header[5] == 512;
         if (valid)
         {
             map.width = header[2];
             map.height = header[3];
             map.pixels.resize(static_cast<std::size_t>(map.width) * map.height);
-            valid = std::fread(map.pixels.data(), sizeof(unsigned), map.pixels.size(), file) == map.pixels.size()
-                && std::all_of(map.pixels.begin(), map.pixels.end(), [](unsigned p)
+            valid = std::fread(map.pixels.data(), sizeof(unsigned), map.pixels.size(), file) == map.pixels.size();
+            // version 2 (CoA Custom 2.0.7) stores the atlas position as 16-bit fractions of 512: back to whole pixels
+            if (valid && header[1] == 2)
+                for (auto& p : map.pixels)
+                    if (p != 0xffffffffu)
+                        p = ((std::min)(511u, ((p >> 16) * 512 + 32768) >> 16) << 16) | (std::min)(511u, ((p & 65535u) * 512 + 32768) >> 16);
+            valid = valid && std::all_of(map.pixels.begin(), map.pixels.end(), [](unsigned p)
                 {
                     return p == 0xffffffffu || ((p & 65535u) < 512 && (p >> 16) < 512);
                 });
@@ -1162,7 +1180,9 @@ void KvPackBind(void* character, void* instance, unsigned race, Fields const& fi
         if (!selected)
             continue;
         // Tortollan, Quillboar and Murloc draw part of the body from slot 12 too (il's 2.0.7 client binds the skin twice).
-        bool const twice = record.target == 11 && (race == 93 || race == 95 || race == 96);
+        // an older client's Murloc wears its armor in slot 12, so only a 2.0.7 client (its banks) gets the skin there
+        bool const twice = record.target == 11 && (((race == 93 || race == 95) && KvHasBank(L"EsteriaTsqSkins.bin"))
+            || (race == 96 && KvHasBank(L"EsteriaMurlocSkins.bin")));
         if (void* packed = KvPackTexture(record.path))
         {
             KvLog("pack: race %u gender %u slot %u %s bound from the pack bank", race, realGender, record.target, record.path);
@@ -1185,7 +1205,8 @@ void KvPackBind(void* character, void* instance, unsigned race, Fields const& fi
 
 bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned markings, bool singleBody)
 {
-    if (RaceOf(CC<unsigned>(character, 0x18)) != race)
+    // 130: the Harpy (client race 56), not an Esteria race; CoA Custom 2.0.7 fits her armor like il's client.
+    if (race == 130 ? CC<unsigned>(character, 0x18) != 56 : RaceOf(CC<unsigned>(character, 0x18)) != race)
         return true;
     void* instance = CC<void*>(character, 0x38);
     unsigned gender = singleBody ? 0u : CC<unsigned>(character, 0x1C);
@@ -1199,6 +1220,16 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
     auto fields = HighmountainFields(character);
     unsigned skinValue = fields[0] % skinCount;
     char const* skinPath = nullptr;
+    char harpyPath[64]{};
+    KvBodySkin harpySkin;
+    if (race == 130)
+    {
+        std::snprintf(harpyPath, sizeof(harpyPath), "Character\\Harpy\\Female\\HarpyBody%u.blp", skinValue);
+        skinPath = harpyPath;
+        std::lock_guard<std::mutex> guard(KvPackSkinLock());
+        if (auto const* banked = KvPackSkin(harpyPath))
+            harpySkin = *banked;
+    }
     for (auto const& record : RetailSelections(race))
         if (record.gender == gender && record.kind == 1 && record.target == 11
             && record.choices[0] == (skinValue << 16) && record.choices[1] == 0xffffffffu && record.choices[2] == 0xffffffffu)
@@ -1206,10 +1237,10 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
             skinPath = record.path;
             break;
         }
-    auto const* skin = skinPath ? KvSkin(skinPath) : nullptr;
+    auto const* skin = race == 130 ? (harpySkin.rgba.empty() ? nullptr : &harpySkin) : skinPath ? KvSkin(skinPath) : nullptr;
     auto const* map = KvMap(race, gender);
     unsigned marking = markings ? fields[1] % markings : 0;
-    if (!worn && !marking)
+    if (!worn && !marking && race != 130)
     {
         kvNative.erase(character);
         if (race == 77 || race == 78)
@@ -1390,6 +1421,21 @@ bool KvNativeBind(void* character, unsigned race, unsigned skinCount, unsigned m
 }
 
 bool KvHozenBind(void* character) { return KvNativeBind(character, 73, 18, 11, true); }
+// 2.0.7's Harpy body lives only in EsteriaHarpySkins.bin; older clients keep their own Harpy textures.
+bool KvHarpyBind(void* character)
+{
+    if (!character || CC<unsigned>(character, 0x18) != 56 || !KvHasBank(L"EsteriaHarpySkins.bin"))
+        return true;
+    return KvNativeBind(character, 130, 7, 0, true);
+}
+// 2.0.7's Whim Murloc carries its four armors as geosets 1-4 (texture type 13): the Armor option picks one.
+void KvMurlocArmor(void* character)
+{
+    if (!character || RaceOf(CC<unsigned>(character, 0x18)) != 96 || CC<unsigned>(character, 0x1C) != 0
+        || !KvHasBank(L"EsteriaMurlocSkins.bin"))
+        return;
+    CC<unsigned>(character, 0x144) = HighmountainFields(character)[1] % 5;
+}
 bool KvVorkaiBind(void* character)
 {
     return KvNativeBind(character, 74, 8, 0, false);
