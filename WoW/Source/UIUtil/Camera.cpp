@@ -28,6 +28,7 @@
 #include "Engine/Source/Tempest/CWFrustum.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/Rec/VehicleRec.h"
+#include "CoA/Source/Modules/Housing/HousingHost.h"
 #include "WoW/Source/Object/CMoveSpline.h"
 #include "WoW/Source/Object/Movement.h"
 #include "WoW/Source/Object/ObjectClient/Player_C.h"
@@ -2897,6 +2898,8 @@ void CGCamera::UpdateMotion(uint32_t time) {
         } else if (50.0f <= maxDistance) {
             maxDistance = 50.0f;
         }
+        // CoA: the housing editor outdoors zooms out far enough to see a whole building
+        if (float const editor = CoA::Housing::EditorCameraDistance(); editor > maxDistance) maxDistance = editor;
     }
 
     this->m_state |= 0x40;

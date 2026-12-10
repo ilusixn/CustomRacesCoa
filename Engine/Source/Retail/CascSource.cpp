@@ -14,6 +14,7 @@
 void sockets_set_caching(bool caching);
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -87,6 +88,18 @@ void PadBlpToPowerOfTwo(std::vector<uint8_t>& bytes) {
 bool CascFailure(std::string& error, const char* operation) {
     error = std::string(operation) + " (CascLib error " + std::to_string(GetCascError()) + ")";
     return false;
+}
+// A file the CDN could not deliver leaves "id-N.miss" next to the cache for 12 hours, so the game does not stall on it
+// again each time a model asks for it (a single miss used to cost 10 to 30 seconds).
+bool RecentMiss(const std::filesystem::path& marker) {
+    std::error_code ec;
+    const auto when = std::filesystem::last_write_time(marker, ec);
+    return !ec && std::filesystem::file_time_type::clock::now() - when < std::chrono::hours(12);
+}
+void MarkMiss(const std::filesystem::path& marker) {
+    std::error_code ec;
+    std::filesystem::create_directories(marker.parent_path(), ec);
+    std::ofstream(marker, std::ios::trunc) << "miss";
 }
 void DropIdleConnections() {
     sockets_set_caching(false);
@@ -221,11 +234,14 @@ struct CascSource::Impl {
         if (!cached.empty() && ReadDecodedCache(cached, bytes)) { ++stats.reused; return true; }
         // CascLib may satisfy a miss from its encoded disk cache or a local installation.
         // Do not claim every read is a network download.
+        auto marker = cached;
+        if (!marker.empty()) marker.replace_extension(".miss");
+        if (!marker.empty() && RecentMiss(marker)) return Failure(error, "Retail file missed earlier today (cache marker)");
         BusyNotice busy(kind == SourceKind::Forever ? "Forever: acquiring missing data" : "Retail: acquiring missing data", 1);
         for (int attempt = 0;; ++attempt) {
             {
                 File file;
-                if (!OpenFile(ref, internal, file, error, lenient)) return false;
+                if (!OpenFile(ref, internal, file, error, lenient)) { if (!marker.empty() && storage) MarkMiss(marker); return false; }
                 ULONGLONG size = 0;
                 DWORD read = 0;
                 const bool sized = CascGetFileSize64(file.handle, &size);
@@ -233,7 +249,10 @@ struct CascSource::Impl {
                 if (sized) bytes.resize(static_cast<size_t>(size));
                 if (sized && (!size || (CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) && read == size))) break;
                 bytes.clear();
-                if (!online || attempt) return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");
+                if (!online || attempt) {
+                    if (!marker.empty()) MarkMiss(marker);
+                    return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");
+                }
             }
             // The CDN closes idle keep-alive connections and CascLib reuses them; retry once on fresh ones.
             DropIdleConnections();

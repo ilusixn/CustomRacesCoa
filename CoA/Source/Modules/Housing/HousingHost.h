@@ -67,6 +67,7 @@ namespace CoA::Housing {
     void Update(float elapsedSec);    // CGWorldFrame::OnWorldUpdate
     void WorldRendered();             // CGWorldFrame::OnWorldRender, before the screen effects
     void LeaveWorld();                // CGPlayer_C::DestructActivePlayer
+    float EditorCameraDistance();     // Camera.cpp: the zoom limit while building outdoors, 0 for the game's own
 }
 
 #endif

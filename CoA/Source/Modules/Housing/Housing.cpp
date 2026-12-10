@@ -304,6 +304,14 @@ void TickBounds() {
     CMap::ObjectUpdate(s_bounds.entity, matrix, box, sphere, sphere.c, false, 0xFFFFFFFF);
 }
 
+} // namespace
+
+// Building on a camp or plot: the camp's buildings outgrow the game's 50-yard zoom, so the editor lets it go further.
+float CoA::Housing::EditorCameraDistance() {
+    return s_bounds.wanted && s_state.valid && s_state.inHouse && s_state.outdoors && s_state.isOwner ? 150.0f : 0.0f;
+}
+
+namespace {
 bool s_snapSurfaces = true; // the cursor lands on decor too (game objects), so decor can sit on tables and shelves
 bool CursorRay(C3Vector& out);
 
@@ -445,7 +453,7 @@ int32_t ReceiveCatalog(void*, NETMESSAGE, uint32_t, CDataStore* message) {
         s_catalogNext.push_back(std::move(e));
     }
     if (!r.Done()) return 0;
-    if (page + 1 < pageCount && pageCount < 100) {
+    if (page + 1 < pageCount && pageCount < 1000) {
         RequestCatalog(page + 1);
         return 1;
     }
