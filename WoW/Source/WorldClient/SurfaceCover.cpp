@@ -822,8 +822,17 @@ bool Build(CMapRenderChunk* rc, Entry& e, ULONGLONG now) {
             for (int32_t b = 0; b < kNodes; b++) {
                 float w[4];
                 weights(ChunkTop(mc) - a * node, ChunkLeft(mc) - b * node, w);
-                const int32_t r = (a + 4) / 8, c = (b + 4) / 8;
-                const C3Vector& n = vertices[k * kChunkVerts + r * 17 + c].m_normal;
+                // The slope between the outer vertices' normals, not the nearest one's: that left 4-yard squares
+                // and diamonds at the cover's edge on hills.
+                const int32_t r = std::min(a / 8, 7), c = std::min(b / 8, 7);
+                const float tr = (a - r * 8) / 8.0f, tc = (b - c * 8) / 8.0f;
+                const CGxVertexPNC* row = &vertices[k * kChunkVerts];
+                const C3Vector& n00 = row[r * 17 + c].m_normal; const C3Vector& n01 = row[r * 17 + c + 1].m_normal;
+                const C3Vector& n10 = row[(r + 1) * 17 + c].m_normal; const C3Vector& n11 = row[(r + 1) * 17 + c + 1].m_normal;
+                const float w00 = (1.0f - tr) * (1.0f - tc), w01 = (1.0f - tr) * tc, w10 = tr * (1.0f - tc), w11 = tr * tc;
+                const C3Vector n(n00.x * w00 + n01.x * w01 + n10.x * w10 + n11.x * w11,
+                                 n00.y * w00 + n01.y * w01 + n10.y * w10 + n11.y * w11,
+                                 n00.z * w00 + n01.z * w01 + n10.z * w10 + n11.z * w11);
                 const float nx = ChunkTop(mc) - a * node, ny = ChunkLeft(mc) - b * node;
                 const float dry = Dry(mc, nx, ny, OverTriangles(mc, rec.terrain, nx, ny));
                 const float warm = 1.0f - (heat[k].empty() ? 0.0f : heat[k][a * kNodes + b]);
@@ -1071,6 +1080,7 @@ constexpr int32_t kCells = 192;          // 48 yd across
 constexpr int32_t kVerts = kCells + 1;
 constexpr int32_t kRecentre = 8;         // cells the player may move from the centre before it follows
 constexpr int32_t kBlend = 48;           // cells along the border that blend into the far mesh (deep snow meets the far skin)
+constexpr int32_t kFade = 24;            // cells along the border at the far mesh's height, where the shader cross-fades the two
 
 struct Cell {
     float terrain = 0.0f;
@@ -1828,7 +1838,7 @@ void SurfaceCover::DrawNear() {
     for (int32_t i = 0; i < kVerts; i++) {
         for (int32_t j = 0; j < kVerts; j++) {
             const Cell& cell = s_cells[i * kVerts + j];
-            float edge = Clamp((std::min(std::min(i, kCells - i), std::min(j, kCells - j)) - 1.0f) / (kBlend - 1.0f), 0.0f, 1.0f);
+            float edge = Clamp((std::min(std::min(i, kCells - i), std::min(j, kCells - j)) - 1.0f - kFade) / (kBlend - 1.0f), 0.0f, 1.0f);
             edge = edge * edge * (3.0f - 2.0f * edge);
             float above = s_height[i * kVerts + j];
             if (cell.eShare > 0.0f) {

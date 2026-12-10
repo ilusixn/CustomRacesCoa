@@ -251,13 +251,18 @@ void main(
     float4 a = tex2D(sBlend, iTex1.xy);
     float n = Noise(iTex1.zw * cCoverEdge.z) * 0.65 + Noise(iTex1.zw * (cCoverEdge.z * 2.7) + 17.0) * 0.35;
     float cover;
+    // Yards inside the near patch (negative outside). Its outer 6 yd sit at the far mesh's height and fade in over the
+    // chunks' cover, which reaches that far in: no step, edge or gap where the square around the player ends.
+    float2 nearLo = iTex1.zw - cNearRect.xy;
+    float2 nearHi = cNearRect.zw - iTex1.zw;
+    float inside = min(min(nearLo.x, nearLo.y), min(nearHi.x, nearHi.y));
     [branch] if (cCoverEdge.w > 0.5) {
         // the near patch: its edges (and their slope down to the ground) are worked out per vertex
-        cover = iDiffuse.a;
+        cover = iDiffuse.a * smoothstep(0.0, 6.0, inside);
         a = float4(0.0, 0.0, 0.0, 1.0);
     } else {
-        // inside the near patch the patch draws the cover
-        clip(any(iTex1.zw < cNearRect.xy) || any(iTex1.zw > cNearRect.zw) ? 1.0 : -1.0);
+        // deeper inside the near patch the patch alone draws the cover
+        clip(6.0 - inside);
         float4 w;
         [flatten] if (cCoverEdge.y > 0.5) {
             w = float4(1.0 - saturate(a.x + a.y + a.z), a.x, a.y, a.z);
