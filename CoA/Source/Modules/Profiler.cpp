@@ -417,6 +417,7 @@ namespace {
     std::atomic<bool> s_armed{ false };         // 0x10BE3569
     std::atomic<bool> s_tripped{ false };       // 0x10BE356A
     std::atomic<bool> s_disconnect{ false };    // 0x10BE356B
+    std::atomic<uint64_t> s_lastFrame{ 0 };
 }
 
 void CoA::Profiler::WatchdogArm(uint64_t now) {
@@ -436,7 +437,14 @@ void CoA::Profiler::PacketReceivedAt(uint64_t now) {
     s_lastReceive = now;
 }
 
+void CoA::Profiler::FrameAt(uint64_t now) {
+    s_lastFrame = now;
+}
+
 bool CoA::Profiler::WatchdogCheck(uint64_t now) {
+    // A main thread stuck loading assets reads no packets: that is a stall, not a dead server.
+    const uint64_t frame = s_lastFrame;
+    if (frame && now - frame >= 5000) { s_lastReceive = now; return false; }
     const uint64_t last = s_lastReceive;
 
     if (!s_armed || s_tripped || !last || now - last < 30000) {

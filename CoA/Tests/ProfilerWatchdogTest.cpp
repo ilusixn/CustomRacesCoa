@@ -30,3 +30,20 @@ COA_TEST(Profiler_WatchdogDisconnectsAfter30sSilence) {
     CHECK(!CoA::Profiler::WatchdogCheck(100000));
     CoA::Logger::Shutdown();
 }
+
+// A frozen main thread (asset loading) must not count as server silence.
+COA_TEST(Profiler_WatchdogIgnoresFrozenFrames) {
+    CoATest::TempCwd cwd;
+    CoA::Logger::Init();
+    CoA::Profiler::WatchdogDisarm();
+    CoA::Profiler::WatchdogArm(1000);
+    CoA::Profiler::FrameAt(1000);
+    CHECK(!CoA::Profiler::WatchdogCheck(60000));
+    CoA::Profiler::FrameAt(60000);
+    CHECK(!CoA::Profiler::WatchdogCheck(61000));
+    CoA::Profiler::FrameAt(89000);
+    CHECK(CoA::Profiler::WatchdogCheck(90000));
+    CoA::Profiler::FrameAt(0);
+    CoA::Profiler::WatchdogDisarm();
+    CoA::Logger::Shutdown();
+}

@@ -26,6 +26,7 @@ namespace {
     }
 
     void DisconnectIfTripped() {
+        CoA::Profiler::FrameAt(GetTickCount64());
         ClientConnection* connection = ClientServices::Connection();
 
         // The flag stays set until there is a connection to drop (as the original).

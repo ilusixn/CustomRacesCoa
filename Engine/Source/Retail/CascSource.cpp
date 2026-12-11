@@ -146,6 +146,8 @@ struct Reference {
 struct CascSource::Impl {
     std::mutex mutex;
     HANDLE storage = nullptr;
+    HANDLE latest = nullptr;      // the newest Retail build, for files the pinned one lacks
+    bool latestFailed = false;
     HANDLE cacheMutex = nullptr;
     std::string path, product = "wow", region = "us", build, keys, tables, cache, tablePolicy = "tables";
     SourceKind kind = SourceKind::Retail;
@@ -163,6 +165,7 @@ struct CascSource::Impl {
     HandItemAppearance mainHandPreview;
     ~Impl() {
         if (storage) CascCloseStorage(storage);
+        if (latest) CascCloseStorage(latest);
 #ifdef _WIN32
         if (cacheMutex) CloseHandle(cacheMutex);
 #endif
@@ -208,12 +211,36 @@ struct CascSource::Impl {
         return true;
     }
 
-    bool OpenFile(const Reference& ref, const std::string& internal, File& file, std::string& error, bool lenient = false) {
+    bool OpenFile(const Reference& ref, const std::string& internal, File& file, std::string& error, bool lenient = false, bool newest = false) {
         CacheLock lock(cacheMutex);
         if (!Open(error)) return false;
         const void* name = ref.id ? CASC_FILE_DATA_ID(ref.id) : internal.c_str();
         DWORD flags = (ref.id ? CASC_OPEN_BY_FILEID : CASC_OPEN_BY_NAME) | (lenient ? CASC_OVERCOME_ENCRYPTED : CASC_STRICT_DATA_CHECK);
-        if (!CascOpenFile(storage, name, locale, flags, &file.handle)) return CascFailure(error, "Cannot open Retail file");
+        if (!newest && CascOpenFile(storage, name, locale, flags, &file.handle)) return true;
+        // Esteria's housing decor (and other new art) is newer than the pinned build: ask today's build for it.
+        if (online && ref.id && !lenient && (newest || GetCascError() == ERROR_FILE_NOT_FOUND) && OpenLatest(error) &&
+            CascOpenFile(latest, name, locale, flags, &file.handle))
+            return true;
+        return CascFailure(error, "Cannot open Retail file");
+    }
+
+    // Once per run, in its own folder beside the pinned build's: CascLib reads that folder's "versions" pin.
+    bool OpenLatest(std::string& error) {
+        if (latest) return true;
+        if (latestFailed) return false;
+        latestFailed = true;
+        const std::string dir = (std::filesystem::path(path).parent_path() / (product + "-latest")).string();
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        CASC_OPEN_STORAGE_ARGS args = {};
+        args.Size = sizeof(args);
+        args.szLocalPath = dir.c_str();
+        args.szCodeName = product.c_str();
+        args.szRegion = region.c_str();
+        args.dwLocaleMask = locale;
+        if (!CascOpenStorageEx(nullptr, &args, true, &latest)) { latest = nullptr; return CascFailure(error, "Cannot open the newest Retail build"); }
+        if (!keys.empty()) CascImportKeysFromFile(latest, keys.c_str());
+        latestFailed = false;
         return true;
     }
 
@@ -251,13 +278,14 @@ struct CascSource::Impl {
         // CascLib may satisfy a miss from its encoded disk cache or a local installation.
         // Do not claim every read is a network download.
         auto marker = cached;
-        if (!marker.empty()) marker.replace_extension(".miss");
+        if (!marker.empty()) marker.replace_extension(".miss2"); // .miss2: misses from before the newest-build fallback retry
         if (!marker.empty() && RecentMiss(marker)) return Failure(error, "Retail file missed earlier today (cache marker)");
         BusyNotice busy(kind == SourceKind::Forever ? "Forever: acquiring missing data" : "Retail: acquiring missing data", 1);
+        bool newest = false;
         for (int attempt = 0;; ++attempt) {
             {
                 File file;
-                if (!OpenFile(ref, internal, file, error, lenient)) { if (!marker.empty() && storage) MarkMiss(marker); return false; }
+                if (!OpenFile(ref, internal, file, error, lenient, newest)) { if (!marker.empty() && storage) MarkMiss(marker); return false; }
                 ULONGLONG size = 0;
                 DWORD read = 0;
                 const bool sized = CascGetFileSize64(file.handle, &size);
@@ -265,6 +293,8 @@ struct CascSource::Impl {
                 if (sized) bytes.resize(static_cast<size_t>(size));
                 if (sized && (!size || (CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) && read == size))) break;
                 bytes.clear();
+                // Listed by the pinned build but gone from its CDN archives: today's build still has it.
+                if (!newest && online && ref.id && !lenient && GetCascError() == ERROR_FILE_NOT_FOUND) { newest = true; continue; }
                 if (!online || attempt) {
                     if (!marker.empty()) MarkMiss(marker);
                     return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");

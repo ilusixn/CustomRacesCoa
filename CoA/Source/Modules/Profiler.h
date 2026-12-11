@@ -30,6 +30,7 @@ namespace CoA::Profiler {
     void WatchdogArm(uint64_t now);
     void WatchdogDisarm();
     void PacketReceivedAt(uint64_t now);
+    void FrameAt(uint64_t now);
     bool WatchdogCheck(uint64_t now);
     bool TakeWatchdogDisconnect();
 

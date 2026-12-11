@@ -930,6 +930,11 @@ bool PrepareModel(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& prepa
             b[p + 175] = 0;
         }
     }
+    // Retail decor points UV-animation lookups at transforms it no longer ships; retail draws them still.
+    for (uint32_t i = 0; i < U32(b, 0x98); ++i) {
+        const size_t p = U32(b, 0x9c) + size_t(i) * 2;
+        if (p + 2 <= b.size() && U16(b, p) != 0xffff && U16(b, p) >= U32(b, 0x60)) Put16(b, p, 0xffff);
+    }
     if (!Validate(b, files, error)) return false;
     if (U32(b, 0x50) > 256 || U32(b, 0x60) > 255) return Fail(error, "Retail texture/transform count exceeds legacy renderer limits");
     // Retail split the old 32-bit blend duration into two 16-bit durations.
