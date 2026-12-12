@@ -20,11 +20,25 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 constexpr char ListFile[] = "RetailPrefetch.txt";
 constexpr char DoneFile[] = "Data/Retail/RetailPrefetch.done";
 constexpr char LogFile[] = "Logs/RetailPrefetch.log";
+
+// The launcher does not always start the exe with the game folder as the working directory.
+std::string GameFile(const char* name) {
+#ifdef _WIN32
+    char exe[MAX_PATH];
+    const DWORD length = GetModuleFileNameA(nullptr, exe, sizeof(exe));
+    if (length && length < sizeof(exe))
+        return (std::filesystem::path(exe).parent_path() / name).string();
+#endif
+    return name;
+}
 
 bool WantedAnimation(const std::string& dependency) {
     const auto dash = dependency.find_last_of('-');
@@ -71,7 +85,7 @@ uint64_t ListHash(std::ifstream& list) {
 }
 
 bool ReadList(std::vector<std::string>& names, uint64_t& hash) {
-    std::ifstream list(ListFile);
+    std::ifstream list(GameFile(ListFile));
     if (!list) return false;
     hash = ListHash(list);
     list.clear();
@@ -87,7 +101,7 @@ bool Wanted() {
     std::vector<std::string> names;
     uint64_t hash = 0;
     if (!ReadList(names, hash)) return false;
-    std::ifstream done(DoneFile);
+    std::ifstream done(GameFile(DoneFile));
     std::string line;
     if (!std::getline(done, line)) return true;
     if (line != "hash=" + std::to_string(hash)) return true;
@@ -96,7 +110,7 @@ bool Wanted() {
     if (!std::getline(done, failed)) return true;
     if (failed == "failed=0") return false;
     std::error_code ec;
-    const auto when = std::filesystem::last_write_time(DoneFile, ec);
+    const auto when = std::filesystem::last_write_time(GameFile(DoneFile), ec);
     return ec || std::filesystem::file_time_type::clock::now() - when >= std::chrono::hours(6);
 }
 
@@ -104,7 +118,7 @@ void Run() {
     std::vector<std::string> names;
     uint64_t hash = 0;
     if (!ReadList(names, hash)) return;
-    Blizzard::Log::Printf(1, LogFile, "start: %zu entries\n", names.size());
+    Blizzard::Log::Printf(1, GameFile(LogFile).c_str(), "start: %zu entries\n", names.size());
     const auto start = std::chrono::steady_clock::now();
     std::deque<std::string> queue;
     std::set<std::string> queued;
@@ -125,7 +139,7 @@ void Run() {
         const auto before = source.Stats().acquired;
         if (!source.Read(name.c_str(), bytes, error)) {
             ++failed;
-            Blizzard::Log::Printf(1, LogFile, "%s: %s\n", name.c_str(), error.c_str());
+            Blizzard::Log::Printf(1, GameFile(LogFile).c_str(), "%s: %s\n", name.c_str(), error.c_str());
             continue;
         }
         ++files;
@@ -148,17 +162,17 @@ void Run() {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (files % 25 == 0) {
             const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-            Blizzard::Log::Printf(1, LogFile, "%zu files, %zu failed, %zu pending, %.0f s\n",
+            Blizzard::Log::Printf(1, GameFile(LogFile).c_str(), "%zu files, %zu failed, %zu pending, %.0f s\n",
                 files, failed, queue.size(), elapsed);
         }
     }
     std::error_code ec;
-    std::filesystem::create_directories("Data/Retail", ec);
-    if (FILE* marker = std::fopen(DoneFile, "w")) {
+    std::filesystem::create_directories(std::filesystem::path(GameFile(DoneFile)).parent_path(), ec);
+    if (FILE* marker = std::fopen(GameFile(DoneFile).c_str(), "w")) {
         std::fprintf(marker, "hash=%llu\nfailed=%zu\n", static_cast<unsigned long long>(hash), failed);
         std::fclose(marker);
     }
-    Blizzard::Log::Printf(1, LogFile, "done: %zu files, %zu failed\n", files, failed);
+    Blizzard::Log::Printf(1, GameFile(LogFile).c_str(), "done: %zu files, %zu failed\n", files, failed);
 }
 
 bool Start() {

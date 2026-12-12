@@ -309,7 +309,7 @@ struct CascSource::Impl {
                 bytes.clear();
                 // Listed by the pinned build but gone from its CDN archives (or encrypted without a key):
                 // today's build may still have it.
-                if (!newest && online && ref.id && !lenient && DefinitiveMiss()) { newest = true; continue; }
+                if (!newest && online && ref.id && !lenient && (DefinitiveMiss() || !sized)) { newest = true; continue; }
                 if (!online || attempt) {
                     if (!marker.empty() && DefinitiveMiss()) MarkMiss(marker);
                     return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");
