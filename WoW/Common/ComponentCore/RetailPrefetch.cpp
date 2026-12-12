@@ -122,6 +122,7 @@ void Run() {
         auto& source = Retail::SourceForPath(name.c_str());
         std::vector<uint8_t> bytes;
         std::string error;
+        const auto before = source.Stats().acquired;
         if (!source.Read(name.c_str(), bytes, error)) {
             ++failed;
             Blizzard::Log::Printf(1, LogFile, "%s: %s\n", name.c_str(), error.c_str());
@@ -142,6 +143,9 @@ void Run() {
             if (ext == ".m2")
                 source.ReleaseModel(name.c_str());
         }
+        // Leave the CDN and the source lock to the renderer between downloads.
+        if (source.Stats().acquired != before)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (files % 25 == 0) {
             const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             Blizzard::Log::Printf(1, LogFile, "%zu files, %zu failed, %zu pending, %.0f s\n",
