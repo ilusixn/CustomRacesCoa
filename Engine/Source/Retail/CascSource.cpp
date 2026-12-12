@@ -1,5 +1,6 @@
 #include "Engine/Source/Retail/CascSource.h"
 #include "Engine/Source/Retail/RetailWmo.h"
+#include "Engine/Source/Retail/IffChunks.h"
 #include "Engine/Source/Retail/BusyNotice.h"
 #include "Engine/Source/Retail/DecodedCache.h"
 #include "Engine/Source/Retail/RetailModel.h"
@@ -91,12 +92,18 @@ bool CascFailure(std::string& error, const char* operation) {
     error = std::string(operation) + " (CascLib error " + std::to_string(GetCascError()) + ")";
     return false;
 }
-// A file the CDN could not deliver leaves "id-N.miss" next to the cache for 12 hours, so the game does not stall on it
-// again each time a model asks for it (a single miss used to cost 10 to 30 seconds).
+// A file the CDN could not deliver leaves "id-N.miss" next to the cache for a short while, so the game does not
+// stall on it again each time a model asks for it. Keep this short: a transient CDN failure or a key/config update
+// used to hide an asset for a whole session (it was 12 hours).
 bool RecentMiss(const std::filesystem::path& marker) {
     std::error_code ec;
     const auto when = std::filesystem::last_write_time(marker, ec);
-    return !ec && std::filesystem::file_time_type::clock::now() - when < std::chrono::hours(12);
+    return !ec && std::filesystem::file_time_type::clock::now() - when < std::chrono::minutes(10);
+}
+// Only a definitive answer is worth remembering; network errors must be retried on the next read.
+bool DefinitiveMiss() {
+    const uint32_t error = uint32_t(GetCascError());
+    return error == 2 /* ERROR_FILE_NOT_FOUND */ || error == 6002 /* ERROR_FILE_ENCRYPTED */;
 }
 void MarkMiss(const std::filesystem::path& marker) {
     std::error_code ec;
@@ -148,6 +155,7 @@ struct CascSource::Impl {
     HANDLE storage = nullptr;
     HANDLE latest = nullptr;      // the newest Retail build, for files the pinned one lacks
     bool latestFailed = false;
+    std::chrono::steady_clock::time_point latestTry{};
     HANDLE cacheMutex = nullptr;
     std::string path, product = "wow", region = "us", build, keys, tables, cache, tablePolicy = "tables";
     SourceKind kind = SourceKind::Retail;
@@ -218,8 +226,9 @@ struct CascSource::Impl {
         DWORD flags = (ref.id ? CASC_OPEN_BY_FILEID : CASC_OPEN_BY_NAME) | (lenient ? CASC_OVERCOME_ENCRYPTED : CASC_STRICT_DATA_CHECK);
         if (!newest && CascOpenFile(storage, name, locale, flags, &file.handle)) return true;
         // Esteria's housing decor (and other new art) is newer than the pinned build: ask today's build for it.
-        if (online && ref.id && !lenient && (newest || GetCascError() == ERROR_FILE_NOT_FOUND) && OpenLatest(error) &&
-            CascOpenFile(latest, name, locale, flags, &file.handle))
+        if (online && ref.id && !lenient &&
+            (newest || GetCascError() == ERROR_FILE_NOT_FOUND || GetCascError() == ERROR_FILE_ENCRYPTED) &&
+            OpenLatest(error) && CascOpenFile(latest, name, locale, flags, &file.handle))
             return true;
         return CascFailure(error, "Cannot open Retail file");
     }
@@ -227,8 +236,10 @@ struct CascSource::Impl {
     // Once per run, in its own folder beside the pinned build's: CascLib reads that folder's "versions" pin.
     bool OpenLatest(std::string& error) {
         if (latest) return true;
-        if (latestFailed) return false;
+        const auto now = std::chrono::steady_clock::now();
+        if (latestFailed && now - latestTry < std::chrono::minutes(5)) return false;
         latestFailed = true;
+        latestTry = now;
         const std::string dir = (std::filesystem::path(path).parent_path() / (product + "-latest")).string();
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -285,7 +296,10 @@ struct CascSource::Impl {
         for (int attempt = 0;; ++attempt) {
             {
                 File file;
-                if (!OpenFile(ref, internal, file, error, lenient, newest)) { if (!marker.empty() && storage) MarkMiss(marker); return false; }
+                if (!OpenFile(ref, internal, file, error, lenient, newest)) {
+                    if (!marker.empty() && storage && DefinitiveMiss()) MarkMiss(marker);
+                    return false;
+                }
                 ULONGLONG size = 0;
                 DWORD read = 0;
                 const bool sized = CascGetFileSize64(file.handle, &size);
@@ -293,17 +307,22 @@ struct CascSource::Impl {
                 if (sized) bytes.resize(static_cast<size_t>(size));
                 if (sized && (!size || (CascReadFile(file.handle, bytes.data(), static_cast<DWORD>(size), &read) && read == size))) break;
                 bytes.clear();
-                // Listed by the pinned build but gone from its CDN archives: today's build still has it.
-                if (!newest && online && ref.id && !lenient && GetCascError() == ERROR_FILE_NOT_FOUND) { newest = true; continue; }
+                // Listed by the pinned build but gone from its CDN archives (or encrypted without a key):
+                // today's build may still have it.
+                if (!newest && online && ref.id && !lenient && DefinitiveMiss()) { newest = true; continue; }
                 if (!online || attempt) {
-                    if (!marker.empty()) MarkMiss(marker);
+                    if (!marker.empty() && DefinitiveMiss()) MarkMiss(marker);
                     return CascFailure(error, sized ? "Cannot read Retail file (missing data or encryption key)" : "Cannot get Retail file size");
                 }
             }
             // The CDN closes idle keep-alive connections and CascLib reuses them; retry once on fresh ones.
             DropIdleConnections();
         }
-        if (!cached.empty() && !WriteDecodedCache(cached, bytes, error)) { bytes.clear(); return false; }
+        if (!cached.empty() && !WriteDecodedCache(cached, bytes, error)) {
+            // A read-only or full cache must not hide the file that was just downloaded.
+            std::fprintf(stderr, "Retail: cannot cache file %u: %s\n", ref.id, error.c_str());
+            error.clear();
+        }
         ++stats.acquired;
         return true;
     }
@@ -469,17 +488,28 @@ bool CascSource::Configure(const char* configPath, std::string& error) {
     } else if (!values["cache"].empty()) return Failure(error, "Decoded cache requires a pinned build and online or local mode");
     if (!s.keys.empty()) {
         std::ifstream keyFile(s.keys, std::ios::binary);
-        if (!keyFile) return Failure(error, "Cannot read CDN encryption key file");
-        uint64_t fingerprint = 14695981039346656037ull;
-        for (char c; keyFile.get(c);) { fingerprint ^= static_cast<unsigned char>(c); fingerprint *= 1099511628211ull; }
-        s.tablePolicy += "-" + std::to_string(fingerprint);
+        if (!keyFile) {
+            // Without a key ring encrypted files fail one by one; the unencrypted part of the CDN still works.
+            std::fprintf(stderr, "Retail: cannot read CDN encryption key file %s; encrypted files will be skipped\n",
+                s.keys.c_str());
+            s.keys.clear();
+        } else {
+            uint64_t fingerprint = 14695981039346656037ull;
+            for (char c; keyFile.get(c);) { fingerprint ^= static_cast<unsigned char>(c); fingerprint *= 1099511628211ull; }
+            s.tablePolicy += "-" + std::to_string(fingerprint);
+        }
     }
     std::map<std::string, uint32_t> names;
     for (const char* kind : {"listfile", "aliases"}) {
         if (values[kind].empty()) continue;
         std::ifstream csv(absolute(values[kind]));
         // A missing aliases file (CoA Custom 2.0.7 shipped without RetailMountIcons.csv) only costs those names.
+        // The listfile is the same: FDID paths (retail\<id>.m2/.wmo/.blp) still resolve without it.
         if (!csv && std::string(kind) == "aliases") continue;
+        if (!csv && std::string(kind) == "listfile") {
+            std::fprintf(stderr, "Retail: cannot read the community listfile; using FileDataID paths only\n");
+            continue;
+        }
         if (!csv) return Failure(error, "Cannot read Retail listfile/aliases");
         while (std::getline(csv, line)) {
             line = Trim(line);
@@ -687,7 +717,13 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
             if (i >= 4 || i >= (model->bytes.size() > 0x44 ? model->bytes[0x44] : 0)) break;
             Reference skin{model->files.skins[i], model};
             std::vector<uint8_t> raw;
-            success = s.Fetch(skin, "", raw, error);
+            if (!s.Fetch(skin, "", raw, error)) {
+                // A missing LOD skin alone must not turn the whole decor into an error cube. The main skin (0) is
+                // required; the lower-detail ones are optional and stay absent.
+                if (!i) { success = false; break; }
+                error.clear();
+                continue;
+            }
             if (success && model->slimeGiant) success = SlimeGiant::PrepareSkin(raw, error);
             if (success && model->centaur) success = Centaur::PrepareSkin(raw, error, model->centaurFemale);
             if (success && model->ethereal && model->ethereal != Ethereal::Bodies[2])
@@ -756,6 +792,29 @@ bool CascSource::Read(const char* name, std::vector<uint8_t>& bytes, std::string
                 std::snprintf(suffix, sizeof(suffix), "_%03u.wmo", static_cast<unsigned>(i));
                 s.dependencies[base + suffix] = Reference{groups[i]};
             }
+            // The prepared MOTX/MODN name textures and doodads by FileDataID. Publish them under the root's name
+            // prefix as well, so a prefetch can walk a WMO and fetch everything it draws.
+            Iff::Chunks parsed;
+            if (success && parsed.Parse(prepared.data(), prepared.size())) {
+                for (const auto& [tag, suffix] : {std::pair{Iff::Tag("MOTX"), ".blp"}, std::pair{Iff::Tag("MODN"), ".m2"}}) {
+                    const Iff::Chunk* chunk = parsed.Find(tag);
+                    if (!chunk) continue;
+                    const std::string text(reinterpret_cast<const char*>(chunk->data), chunk->size);
+                    for (size_t at = 0; at < text.size();) {
+                        size_t end = text.find('\0', at);
+                        if (end == std::string::npos) end = text.size();
+                        std::string name = Normalize(text.substr(at, end - at));
+                        at = end + 1;
+                        const auto prefix = name.find("retail/");
+                        const auto dot = name.find_last_of('.');
+                        if (prefix == std::string::npos || dot == std::string::npos || name.substr(dot) != suffix)
+                            continue;
+                        uint32_t id = 0;
+                        if (Number(name.substr(prefix + 7, dot - prefix - 7), id))
+                            s.dependencies[base + "_dep_" + std::to_string(id) + suffix] = Reference{id};
+                    }
+                }
+            }
         }
         if (success) bytes = std::move(prepared);
     } else {
@@ -795,6 +854,16 @@ bool CascSource::CachedOriginalSize(const char* name, uint32_t& size) {
     if (path.empty() || !ReadDecodedCache(path, bytes)) return false;
     size = static_cast<uint32_t>(bytes.size());
     return true;
+}
+
+std::vector<std::string> CascSource::Dependencies(const char* modelName) {
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    std::string base = Normalize(modelName ? modelName : "");
+    base = base.substr(0, base.find_last_of('.'));
+    std::vector<std::string> names;
+    for (const auto& dep : m_impl->dependencies)
+        if (dep.first.compare(0, base.size(), base) == 0) names.push_back(dep.first);
+    return names;
 }
 
 void CascSource::ReleaseModel(const char* name) {

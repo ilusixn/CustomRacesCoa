@@ -1712,6 +1712,8 @@ int32_t CGGameUI::CanPerformAction(uint32_t action) {
     return 1;
 }
 
+void RetailPrefetchRegister();   // WoW/Common/ComponentCore/RetailPrefetch.cpp
+
 // VERIFY: a126fb23 manual
 // OFFSET: 0x0052A980
 void CGGameUI::InitializeFrameXML() {
@@ -1867,6 +1869,8 @@ void CGGameUI::InitializeFrameXML() {
     }
 
     CGChat::Resume();
+    // Cache the retail housing list in the background; harmless and empty when RetailPrefetch.txt is absent.
+    RetailPrefetchRegister();
     CGGameUI::m_currentlyReloadingUI = 0;
 }
 
