@@ -512,22 +512,33 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
     strcpy(ext + 1, raceRec->m_clientPrefix);
     strcat(path, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
     strcat(path, ".mdx");
-    // Not in the original: custom and small races (Gnome, Goblin, Vulpera...) lack the helmet model of many items, so the helmet
-    // vanished. Use the Human one when the race's own file is missing.
+    // Not in the original: custom and small races (Gnome, Goblin, Vulpera...) lack the helmet model of many items (some exist for one
+    // or two races only), so the helmet vanished. Use the first race's model that exists.
     {
         char m2[260];
         strcpy(m2, path);
         strcpy(m2 + strlen(m2) - 4, ".m2");
         if (!SFile::FileExists(m2)) {
-            char human[260];
-            strncpy(human, path, ext - path + 1);
-            human[ext - path + 1] = 0;
-            strcat(human, "Hu");
-            strcat(human, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
-            strcat(human, ".mdx");
-            strcpy(m2, human);
-            strcpy(m2 + strlen(m2) - 4, ".m2");
-            if (SFile::FileExists(m2)) strcpy(path, human);
+            static const char* const donors[] = {"Hu", "Be", "Ni", "Dw", "Dr", "Or", "Sc", "Tr", "Ta", "Gn", "Go", "Vu", "Kb", "Jn", "Dk", "Tw", "Gr", "Pa", "Wo", "Za", "Kt"};
+            const char* sexes[2] = {s_fileDecorations[ItemArtSex(this->m_data.m_preferences)], s_fileDecorations[ItemArtSex(this->m_data.m_preferences) == 0 ? 1 : 0]};
+            bool found = false;
+            for (const char* sex : sexes) {
+                for (const char* donor : donors) {
+                    char alt[260];
+                    strncpy(alt, path, ext - path + 1);
+                    alt[ext - path + 1] = 0;
+                    strcat(alt, donor);
+                    strcat(alt, sex);
+                    strcat(alt, ".m2");
+                    if (SFile::FileExists(alt)) {
+                        strcpy(alt + strlen(alt) - 3, ".mdx");
+                        strcpy(path, alt);
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
         }
     }
     strcpy(buffer, path);
