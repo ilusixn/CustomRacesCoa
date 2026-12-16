@@ -1091,6 +1091,8 @@ void FitLegacyHelmet(CCharacterComponent* character) {
         crown.z += .12f;
         scale = prefs.m_sexID ? 1.22f : 1.30f;
     }
+    // Dracthyr Visage (retail races 52 / 70): the elf-sized head wears the stock crown too small.
+    if ((RetailRaceId(prefs.m_raceID) == 52 || RetailRaceId(prefs.m_raceID) == 70) && EffectiveForm(character, RetailRaceId(prefs.m_raceID)) == app::FormVisage) scale = 1.18f;
     if (!helmet->SetAttachmentFrame(head, crown, scale)) return;
     Log("helmet fit race %u sex %u display %u model %s donor %s head frame %.6f %.6f %.6f",
         prefs.m_raceID, prefs.m_sexID, character->m_itemDisplayID[ITEMSLOT_HEAD], helmet->m_shared->m_fileName,
