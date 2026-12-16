@@ -512,6 +512,24 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
     strcpy(ext + 1, raceRec->m_clientPrefix);
     strcat(path, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
     strcat(path, ".mdx");
+    // Not in the original: custom and small races (Gnome, Goblin, Vulpera...) lack the helmet model of many items, so the helmet
+    // vanished. Use the Human one when the race's own file is missing.
+    {
+        char m2[260];
+        strcpy(m2, path);
+        strcpy(m2 + strlen(m2) - 4, ".m2");
+        if (!SFile::FileExists(m2)) {
+            char human[260];
+            strncpy(human, path, ext - path + 1);
+            human[ext - path + 1] = 0;
+            strcat(human, "Hu");
+            strcat(human, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
+            strcat(human, ".mdx");
+            strcpy(m2, human);
+            strcpy(m2 + strlen(m2) - 4, ".m2");
+            if (SFile::FileExists(m2)) strcpy(path, human);
+        }
+    }
     strcpy(buffer, path);
 
     return 1;
