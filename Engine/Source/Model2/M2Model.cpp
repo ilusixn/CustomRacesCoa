@@ -85,6 +85,14 @@ struct SkinParentBinding {
 };
 std::mutex s_skinParentMutex;
 std::map<const CM2Model*, SkinParentBinding> s_skinParents;
+C4Quaternion MakeTurn(float x, float y, float z, float w) {
+    C4Quaternion q;
+    q.x = x;
+    q.y = y;
+    q.z = z;
+    q.w = w;
+    return q;
+}
 struct AttachmentFrame {
     CM2Model* parent;
     const CM2Shared* childShared;
@@ -92,6 +100,7 @@ struct AttachmentFrame {
     uint32_t bone;
     C3Vector position;
     float scale;
+    C4Quaternion turn = MakeTurn(0.f, 0.f, 0.f, 1.f);
 };
 std::map<const CM2Model*, AttachmentFrame> s_attachmentFrames;
 struct AttachmentRoll { float angle; int axis; };
@@ -128,13 +137,21 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
         frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
         return true;
     }
+    if (const auto* hip = CollectionFit::HolsterOf(own, parent->m_shared->m_fileName)) {
+        if (hip->bone >= body.m_bones.m_count) return false;
+        frame = AttachmentFrame{parent, child->m_shared, &body, hip->bone, C3Vector(hip->x, hip->y, hip->z), 1.f, MakeTurn(hip->qx, hip->qy, hip->qz, hip->qw)};
+        return true;
+    }
+    if (const auto* head = CollectionFit::HelmSeat(own, child->m_shared->m_fileName, parent->m_shared->m_fileName, body.m_bones.m_count)) {
+        frame = AttachmentFrame{parent, child->m_shared, &body, head->bone, C3Vector(head->x, head->y, head->z), head->scale, MakeTurn(0.f, head->qy, 0.f, head->qw)};
+        return true;
+    }
     if (!CollectionFit::Piece(own, child->m_shared->m_fileName)) return false;
     if (CollectionFit::StockBody(parent->m_shared->m_fileName) && CollectionFit::Bone(body, own) >= 0) return false;
-    const auto seat = CollectionFit::Adjust(parent->m_shared->m_fileName, own, child->m_shared->m_fileName,
-        CollectionFit::Fit(body, own, child->m_shared->m_fileName, fit), fit);
+    const auto seat = CollectionFit::Place(body, parent->m_shared->m_fileName, own, child->m_shared->m_fileName, fit);
     if (seat == CollectionFit::Seat::Own) return false;
     if (seat == CollectionFit::Seat::Drop) fit = CollectionFit::Frame{0, 0.f, 0.f, 0.f, .0001f};   // nowhere to hang: draw nothing
-    frame = AttachmentFrame{parent, child->m_shared, &body, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale};
+    frame = AttachmentFrame{parent, child->m_shared, &body, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale, MakeTurn(fit.qx, fit.qy, fit.qz, fit.qw)};
     return true;
 }
 
@@ -170,6 +187,7 @@ void ApplyAttachmentFrame(CM2Model* child, CM2Model* parent, C44Matrix& matrix) 
     }
     matrix = parent->m_boneMatrices[frame.bone];
     matrix.Translate(frame.position);
+    if (frame.turn.w != 1.f) matrix.Rotate(frame.turn);
     matrix.Scale(frame.scale);
 }
 
@@ -1836,8 +1854,10 @@ void CM2Model::SetPrimaryBoneSequence(uint16_t sequenceIndex, uint16_t boneIndex
 
             if (bone->m_secondarySequence.m_sequenceIndex == 0xFFFF || weight * bone->m_blendWeightMax <= 0.5f) {
                 bone->m_secondarySequence = bone->m_sequence;
-                bone->m_blendEndTime = sequence->m_blendTime + this->m_scene->m_time;
-                bone->m_invBlendDuration = sequence->m_blendTime ? 1.0f / sequence->m_blendTime : 1.0f;
+                // Converted models may keep Retail's packed blend-in / blend-out pair; read whole it freezes the pose for hours.
+                const uint32_t blendTime = sequence->m_blendTime & 0xFFFF;
+                bone->m_blendEndTime = blendTime + this->m_scene->m_time;
+                bone->m_invBlendDuration = blendTime ? 1.0f / blendTime : 1.0f;
                 bone->m_blendWeightMax = 1.0f;
             }
         }
@@ -6430,11 +6450,15 @@ void CM2Model::Animate() {
         C44Matrix matrix;
         const C44Matrix* transform = &parent->m_matrixF4;
 
-        if ((parent->m_fFlags & 1) && parent->m_frameStamp == scene->m_frameStamp && this->m_attachmentIndex != 0xFFFF) {
-            M2Attachment* attachment = &parent->m_shared->m_data->m_attachments[this->m_attachmentIndex];
-            matrix = parent->m_boneMatrices[attachment->m_bone];
-            C3Vector position = attachment->m_position;
-            matrix.Translate(position);
+        if ((parent->m_fFlags & 1) && parent->m_frameStamp == scene->m_frameStamp && (this->m_attachmentIndex != 0xFFFF || (this->m_fFlags & 0x40000))) {
+            if (this->m_attachmentIndex == 0xFFFF) {   // a wardrobe piece on a body without that socket still needs its frame
+                matrix = *parent->m_boneMatrices;
+            } else {
+                M2Attachment* attachment = &parent->m_shared->m_data->m_attachments[this->m_attachmentIndex];
+                matrix = parent->m_boneMatrices[attachment->m_bone];
+                C3Vector position = attachment->m_position;
+                matrix.Translate(position);
+            }
             ApplyAttachmentFrame(this, parent, matrix);
             transform = &matrix;
         }
@@ -6681,7 +6705,8 @@ void CM2Model::AttachToParent(CM2Model* parent, uint32_t id, const C3Vector* pos
         if (index == 0xFFFF && !attachToRoot) {
             // wardrobe pieces on a skeleton without that socket: keep them, ResolveCollectionFrame seats them
             if (this->m_shared && (CollectionFit::Piece(id, this->m_shared->m_fileName) ||
-                CollectionFit::BeltOf(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count))) {
+                CollectionFit::BeltOf(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count) ||
+                CollectionFit::HelmSeat(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count))) {
                 attachToRoot = 1;
             } else {
                 return;
@@ -8145,7 +8170,8 @@ int32_t CM2Model::InitializeLoaded() {
         uint16_t index = id < current->m_attachmentIndicesById.m_count ? current->m_attachmentIndicesById[id] : 0xFFFF;
 
         if (index == 0xFFFF && child->m_shared && (CollectionFit::Piece(id, child->m_shared->m_fileName) ||
-            CollectionFit::BeltOf(id, child->m_shared->m_fileName, this->m_shared->m_fileName, current->m_bones.m_count))) child->m_fFlags |= 0x40000;   // as in AttachToParent
+            CollectionFit::BeltOf(id, child->m_shared->m_fileName, this->m_shared->m_fileName, current->m_bones.m_count) ||
+            CollectionFit::HelmSeat(id, child->m_shared->m_fileName, this->m_shared->m_fileName, current->m_bones.m_count))) child->m_fFlags |= 0x40000;   // as in AttachToParent
         if (index != 0xFFFF || (child->m_fFlags & 0x40000)) {
             child->m_attachmentIndex = index;
             link = &(*link)->m_attachNext;
@@ -8635,7 +8661,10 @@ bool CM2Model::CopyAttachmentFrameFrom(const CM2Model* source) {
         if (found == s_attachmentFrames.end()) return false;
         frame = found->second;
     }
-    return this->SetAttachmentFrame(frame.bone, frame.position, frame.scale);
+    if (!this->SetAttachmentFrame(frame.bone, frame.position, frame.scale)) return false;
+    std::lock_guard<std::mutex> lock(s_skinParentMutex);
+    s_attachmentFrames.at(this).turn = frame.turn;
+    return true;
 }
 
 void M2SetAttachmentRoll(CM2Model* child, float radians, int axis) {

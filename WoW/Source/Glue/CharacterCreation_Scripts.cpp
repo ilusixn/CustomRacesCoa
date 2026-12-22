@@ -319,7 +319,8 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
     // CoA: EsteriaCycle (orig table patch 0x00AC42BC): the Esteria "EA_*" commands take a string first argument.
     if (!lua_isnumber(L, 1)) {
         // CoA: class showcase (CharacterCreate.lua): EA_ANIM <AnimationData id> plays it on the creator model and returns its
-        // length in ms, 0 when the model has no such animation, -1 while the model is still loading.
+        // length in ms, 0 when the model has no such animation, -1 while the model is still loading. A third argument blends over
+        // that many ms and also waits (-1) for an animation kept in its own file.
         if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_ANIM")) {
             CM2Model* model = CCharacterCreation::m_character ? CCharacterCreation::m_character->m_data.m_model : nullptr;
             const uint32_t id = static_cast<uint32_t>(static_cast<int64_t>(luaL_checknumber(L, 2)));
@@ -329,8 +330,19 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
                 M2Data* data = model->m_shared->m_data;
                 const uint16_t index = model->HasSequence(id) ? model->FindSequenceIndex(data, id, 0) : 0xFFFF;
                 if (index < data->m_sequences.m_count) {
+                    const uint32_t blend = lua_isnumber(L, 3) ? static_cast<uint32_t>(lua_tonumber(L, 3)) : 0;
+                    if (blend && !(data->m_sequences[index].m_flags & 0x20)) {
+                        model->LoadSequence(id);
+                        lua_pushnumber(L, -1);
+                        return 1;
+                    }
                     duration = data->m_sequences[index].m_duration;
                     model->SetBoneSequence(0xFFFFFFFF, id, 0, 0, 1.0f, 1, 1);
+                    M2ModelBone& root = model->m_bones[0];
+                    if (blend && root.m_secondarySequence.m_sequenceIndex != 0xFFFF) {
+                        root.m_blendEndTime = model->m_scene->m_time + blend;
+                        root.m_invBlendDuration = 1.0f / blend;
+                    }
                 }
             }
             lua_pushnumber(L, duration);

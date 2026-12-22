@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <windows.h>
 #include "Engine/Source/Model2/EsteriaHooks.h"
+#include "Engine/Source/Model2/CollectionFit.h"
 #include "CoA/Source/Modules/EsteriaRaces.h"
 #include <cstddef>
 #include <cstdint>
@@ -509,6 +510,15 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
 
     *ext = '_';
     if (const auto* donor = g_chrRacesDB.GetRecord(RetailRaceHelmetRace(this->m_data.m_preferences.m_raceID, ItemArtSex(this->m_data.m_preferences)))) raceRec = donor;
+    // Not in the original: heads with a measured seat wear the Human file unless this helmet was really made for their race.
+    CM2Model* body = this->m_data.m_model;
+    if (body && body->m_shared && CollectionFit::HeadOf(body->m_shared->m_fileName)) {
+        *ext = 0;
+        const bool own = CollectionFit::HasOwnHelm(raceRec->m_clientPrefix, path + strlen("Item\\ObjectComponents\\Head\\"), ItemArtSex(this->m_data.m_preferences));
+        *ext = '_';
+        const auto* human = g_chrRacesDB.GetRecord(1);
+        if (!own && human) raceRec = human;
+    }
     strcpy(ext + 1, raceRec->m_clientPrefix);
     strcat(path, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
     strcat(path, ".mdx");
@@ -584,7 +594,7 @@ void CCharacterComponent::RemoveLinkpt(CM2Model* model, GEOCOMPONENTLINKS link) 
         }
     }
 
-    if (model && model->IsLoaded(0, 0) && model->HasAttachment(link)) {
+    if (model && model->IsLoaded(0, 0) && (link == ATTACH_HELM || model->HasAttachment(link))) {
         model->DetachAllChildrenById(link);
     }
 }

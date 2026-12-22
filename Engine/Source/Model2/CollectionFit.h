@@ -33,8 +33,12 @@ inline constexpr Donor kDonors[] = {
 };
 
 enum class Seat { Own, Frame, Drop };   // the model's own socket holds it / use the frame below / this body has no place for it
-struct Frame { uint32_t bone = 0; float x = 0.f, y = 0.f, z = 0.f, scale = 1.f; };
+struct Frame { uint32_t bone = 0; float x = 0.f, y = 0.f, z = 0.f, scale = 1.f; float qx = 0.f, qy = 0.f, qz = 0.f, qw = 1.f; };
 constexpr int kNone = -1;
+
+struct Limb { uint32_t bone; float x, y, z, dx, dy, dz, r; };   // r 0: the body has no such limb
+struct LimbSet { const char* name; uint32_t key; Limb limbs[9]; };   // key: sex of a donor, bone count of a body
+#include "Engine/Source/Model2/CollectionLimbs.inc"
 
 // Belts (link 53) on bodies without a buckle socket: each one placed and looked at in 3D (scratch_bugs/beltview.py, beltfixes.py).
 struct Belt { const char* body; uint32_t bones, bone; float x, z, scale; };
@@ -100,6 +104,51 @@ inline const Belt* BeltOf(uint32_t link, const char* file, const char* body, uin
     return nullptr;
 }
 
+// Heads whose helmet socket is missing, misplaced or animated small: where the Human helmet of the same sex sits, on `bone`.
+struct HeadSeat { const char* body; uint32_t bones, bone; float x, y, z, scale, qy, qw; };
+struct OwnHelm { const char* code; const char* name; int sexes; };
+#include "Engine/Source/Model2/CollectionHeads.inc"
+
+inline const HeadSeat* HeadOf(const char* body, uint32_t bones = 0) {
+    if (body) for (const HeadSeat& h : kHeads) if ((!bones || h.bones == bones) && std::strcmp(h.body, body) == 0) return &h;
+    return nullptr;
+}
+
+// `code` + helmet file name without its _xxm ending: a helmet made for that head, which fits the race's own socket.
+inline bool HasOwnHelm(const char* code, const char* name, int sex) {
+    const auto same = [](const char* a, const char* b) {
+        const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+        for (; *a && low(*a) == low(*b); a++, b++) {}
+        return low(*a) == low(*b);
+    };
+    for (const OwnHelm& h : kOwnHelms) if ((h.sexes >> sex & 1) && same(h.code, code) && same(h.name, name)) return true;
+    return false;
+}
+
+inline const HeadSeat* HelmSeat(uint32_t link, const char* file, const char* body, uint32_t bones) {
+    if (link != 11 || !file || !std::strstr(file, "\\head\\")) return nullptr;
+    const char* dot = std::strrchr(file, '.');
+    if (!dot || dot - file < 5 || std::strncmp(dot - 4, "_vu", 3) == 0 || std::strncmp(dot - 4, "_jn", 3) == 0) return nullptr;
+    return HeadOf(body, bones);
+}
+
+// Qiraji wings leave no room on the back: sheathed weapons hang at the hips, shields low on the back (scratch_bugs/hip.py).
+struct Holster { const char* body; uint32_t link, bone; float x, y, z, qx, qy, qz, qw; };
+inline constexpr Holster kHolsters[] = {
+    {"creature\\quirajbattleguard\\qirajimale.m2", 32, 3, 0.027f, 0.353f, 1.196f, -0.3138f, -0.0684f, 0.9461f, 0.0416f},
+    {"creature\\quirajbattleguard\\qirajimale.m2", 33, 3, -0.016f, -0.245f, 1.224f, -0.2505f, 0.1109f, 0.9608f, 0.0432f},
+    {"creature\\quirajbattleguard\\qirajimale.m2", 28, 3, -0.201f, 0.071f, 1.271f, 0.4131f, -0.4658f, 0.4885f, 0.6114f},
+    {"creature\\quirajbattleguard\\qirajifemale.m2", 32, 3, 0.020f, 0.315f, 1.029f, -0.3138f, -0.0684f, 0.9461f, 0.0416f},
+    {"creature\\quirajbattleguard\\qirajifemale.m2", 33, 3, -0.019f, -0.223f, 1.054f, -0.2505f, 0.1109f, 0.9608f, 0.0432f},
+    {"creature\\quirajbattleguard\\qirajifemale.m2", 28, 3, -0.184f, 0.064f, 1.131f, 0.4131f, -0.4658f, 0.4885f, 0.6114f},
+};
+
+inline const Holster* HolsterOf(uint32_t link, const char* body) {
+    const uint32_t at = link == 26 || link == 30 ? 32 : link == 27 || link == 31 ? 33 : link;
+    if (body && (at == 28 || at == 32 || at == 33)) for (const Holster& h : kHolsters) if (h.link == at && std::strcmp(h.body, body) == 0) return &h;
+    return nullptr;
+}
+
 inline bool Piece(uint32_t link, const char* file) { return link >= 55 && link <= 63 && file && std::strstr(file, "collections"); }
 
 // The ten classic bodies hold every piece on their own sockets; without the HD patch their link numbers even mean other limbs.
@@ -123,9 +172,10 @@ inline const Donor* DonorOf(const char* file) {
     return nullptr;
 }
 
-template <class Data> int Bone(const Data& d, uint32_t link) {   // the bone an attachment id hangs on
+// The bone an attachment id hangs on. Eredar and Lightforged list ids 58-63 but point them at socket 0, so the id is checked too.
+template <class Data> int Bone(const Data& d, uint32_t link) {
     const uint32_t at = link < d.m_attachmentIndicesById.m_count ? d.m_attachmentIndicesById[link] : 0xffff;
-    return at < d.m_attachments.m_count && d.m_attachments[at].m_bone < d.m_bones.m_count ? int(d.m_attachments[at].m_bone) : kNone;
+    return at < d.m_attachments.m_count && d.m_attachments[at].m_id == link && d.m_attachments[at].m_bone < d.m_bones.m_count ? int(d.m_attachments[at].m_bone) : kNone;
 }
 
 template <class Data> int Up(const Data& d, int bone) {
@@ -217,10 +267,13 @@ template <class Data> Seat Fit(const Data& d, uint32_t link, const char* file, F
 // Corrections set by eye in 3D (scratch_bugs/nudge.py): shift of the joint, outward for y, and a size factor; 0 leaves the piece out.
 struct Nudge { const char* body; uint32_t link; float x, y, z, scale; };
 inline constexpr Nudge kNudges[] = {
+    {"536927", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"536927", 59, 0.000f, 0.000f, 0.000f, 0.000f},
     {"536927", 63, 0.160f, 0.000f, 0.020f, 1.000f},
     {"bansheeplayer", 58, 0.000f, -0.180f, 0.000f, 1.000f},
     {"bansheeplayer", 62, 0.000f, -0.180f, 0.000f, 1.000f},
     {"bansheeplayer", 63, 0.030f, 0.000f, -0.330f, 0.750f},
+    {"facelessplayer", 58, 0.000f, 0.000f, 0.000f, 0.000f},
     {"facelessplayer", 55, 0.000f, 0.000f, 0.000f, 0.000f},
     {"facelessplayer", 59, 0.000f, 0.000f, 0.000f, 0.000f},
     {"foresttrollmale", 63, 0.020f, 0.000f, -0.140f, 1.000f},
@@ -232,6 +285,14 @@ inline constexpr Nudge kNudges[] = {
     {"kyrianfemale", 58, 0.000f, -0.150f, 0.000f, 1.000f},
     {"kyrianfemale", 62, 0.000f, -0.150f, 0.000f, 1.000f},
     {"kyrianfemale", 63, 0.040f, 0.000f, -0.180f, 1.000f},
+    {"kyrianmale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"kyrianmale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"lichplayermale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"lichplayermale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"qirajifemale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"qirajifemale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"qirajimale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"qirajimale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
     {"kyrianmale", 58, 0.000f, -0.270f, 0.000f, 1.000f},
     {"kyrianmale", 62, 0.000f, -0.270f, 0.000f, 1.000f},
     {"kyrianmale", 63, 0.040f, 0.000f, -0.180f, 1.000f},
@@ -258,6 +319,46 @@ inline constexpr Nudge kNudges[] = {
     {"whimplayer", 63, 0.000f, 0.000f, 0.000f, 0.000f},
 };
 
+inline bool Measured(const char* body, uint32_t bones) {
+    if (body) for (const LimbSet& s : kBodyLimbs) if (s.key == bones && std::strcmp(s.name, body) == 0) return true;
+    return false;
+}
+
+// Turns, sizes and moves a piece from the limb it was modelled on to the same limb of this body. False: body or limb not measured.
+inline bool FitLimb(const char* body, uint32_t bones, uint32_t link, const char* file, Frame& out) {
+    const Donor* donor = DonorOf(file);
+    const LimbSet *to = nullptr, *from = nullptr;
+    if (!donor || !body) return false;
+    for (const LimbSet& s : kBodyLimbs) if (s.key == bones && std::strcmp(s.name, body) == 0) { to = &s; break; }
+    for (const LimbSet& s : kDonorLimbs) if (int(s.key) == donor->sex && std::strcmp(s.name, donor->code) == 0) { from = &s; break; }
+    if (!to || !from) return false;
+    const Limb &a = from->limbs[link - 55], &b = to->limbs[link - 55];
+    if (a.r <= 0.f || b.r <= 0.f || b.bone >= bones) return false;
+    out = Frame{b.bone};
+    out.scale = b.r / a.r;
+    const float tall = from->limbs[8].r > 0.f && to->limbs[8].r > 0.f && to->limbs[8].z > 0.f ? to->limbs[8].z / from->limbs[8].z : 0.f;
+    if (tall > 0.f) out.scale = std::clamp(out.scale, .7f * tall, 1.5f * tall);   // a slim donor's spikes on a bulky arm
+    const float w = 1.f + a.dx * b.dx + a.dy * b.dy + a.dz * b.dz;   // shortest turn from a to b
+    if (w > .05f) {
+        const float x = a.dy * b.dz - a.dz * b.dy, y = a.dz * b.dx - a.dx * b.dz, z = a.dx * b.dy - a.dy * b.dx;
+        const float n = 1.f / std::sqrt(x * x + y * y + z * z + w * w);
+        out.qx = x * n;
+        out.qy = y * n;
+        out.qz = z * n;
+        out.qw = w * n;
+    }
+    const float tx = 2.f * (out.qy * a.z - out.qz * a.y), ty = 2.f * (out.qz * a.x - out.qx * a.z), tz = 2.f * (out.qx * a.y - out.qy * a.x);
+    out.x = b.x - out.scale * (a.x + out.qw * tx + out.qy * tz - out.qz * ty);
+    out.y = b.y - out.scale * (a.y + out.qw * ty + out.qz * tx - out.qx * tz);
+    out.z = b.z - out.scale * (a.z + out.qw * tz + out.qx * ty - out.qy * tx);
+    return true;
+}
+
+inline bool LeftOut(const char* body, uint32_t link) {
+    for (const Nudge& n : kNudges) if (n.link == link && n.scale == 0.f && std::strstr(body, n.body)) return true;
+    return false;
+}
+
 inline Seat Adjust(const char* body, uint32_t link, const char* file, Seat seat, Frame& f) {
     const Donor* donor = DonorOf(file);
     if (!donor || !body || seat == Seat::Drop) return seat;
@@ -273,5 +374,13 @@ inline Seat Adjust(const char* body, uint32_t link, const char* file, Seat seat,
         return Seat::Frame;
     }
     return seat;
+}
+
+template <class Data> Seat Place(const Data& d, const char* body, uint32_t link, const char* file, Frame& out) {
+    if (body && LeftOut(body, link)) return Seat::Drop;
+    if (FitLimb(body, d.m_bones.m_count, link, file, out)) return Seat::Frame;
+    if (DonorOf(file) && Measured(body, d.m_bones.m_count)) return Seat::Drop;   // this body has no such limb
+    const Seat seat = Fit(d, link, file, out);
+    return Adjust(body, link, file, seat, out);
 }
 }

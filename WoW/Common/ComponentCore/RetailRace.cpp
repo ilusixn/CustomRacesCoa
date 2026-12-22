@@ -570,9 +570,16 @@ void FinishCollections(CCharacterComponent* character, bool refresh = false) {
     SyncEtherealHands(character);
 }
 
+// The Dracthyr dragon wears no headgear, only the humanoid form does.
+bool ShowsDragon(CCharacterComponent* character) {
+    const uint32_t retail = RetailRaceId(character->m_data.m_preferences.m_raceID);
+    return FormsRace(retail) && EffectiveForm(character, retail) == app::FormDragon;
+}
+
 // Whether the equipped helmet hides HelmetGeosetVisData slot `slot` (0 hair, 1..3 facial, 4 ears, 5..6 other) for
 // the race's helmet-mask donor.
 bool HelmetHides(CCharacterComponent* character, uint32_t slot) {
+    if (ShowsDragon(character)) return false;
     const uint32_t sex = character->m_data.m_preferences.m_sexID;
     const uint32_t maskRace = Retail::HelmetMaskRace(RetailRaceId(character->m_data.m_preferences.m_raceID));
     ItemDisplayInfoRec display;
@@ -1093,6 +1100,11 @@ void FitLegacyHelmet(CCharacterComponent* character) {
     }
     // Dracthyr Visage male (retail races 52 / 70): the elf-sized head wears the stock crown too small.
     if (!prefs.m_sexID && (RetailRaceId(prefs.m_raceID) == 52 || RetailRaceId(prefs.m_raceID) == 70) && EffectiveForm(character, RetailRaceId(prefs.m_raceID)) == app::FormVisage) scale = 1.18f;
+    if (Retail::Ethereal::Race(prefs.m_raceID)) {   // the head wrappings are thicker than the Night Elf head the crown comes from
+        crown.z += .04f;
+        scale = 1.15f;
+    }
+    if (ShowsDragon(character)) scale = .0001f;
     if (!helmet->SetAttachmentFrame(head, crown, scale)) return;
     Log("helmet fit race %u sex %u display %u model %s donor %s head frame %.6f %.6f %.6f",
         prefs.m_raceID, prefs.m_sexID, character->m_itemDisplayID[ITEMSLOT_HEAD], helmet->m_shared->m_fileName,
@@ -1233,7 +1245,7 @@ static float CreatorFitScale(uint32_t race, uint32_t sex) {
     case 12: return sex ? 0.862f : 0.810f;
     case 13: return sex ? 0.812f : 0.741f;
     case 16: return sex ? 1.000f : 0.915f;
-    case 18: return sex ? 0.516f : 0.516f;
+    case 18: return sex ? 1.000f : 0.516f;   // the female body is made at normal size
     case 22: return sex ? 1.000f : 0.926f;
     case 24: return sex ? 0.838f : 0.838f;
     case 25: return sex ? 0.847f : 0.847f;
@@ -1276,7 +1288,8 @@ float RetailRacePreviewScale(uint32_t race, uint32_t sex) {
     switch (race) {
     // user 12-02: Vrykul, Kyrian, Centaur, Faceless One, Highmountain Tauren still overflow the creator / character screen (their
     // stand poses, horns and wings outgrow the bind-pose heights above) -> a fifth smaller there; in-game size untouched
-    case 18: case 38: case 107: case 75: case 102: case 87: case 66: return fit * .8f;
+    case 18: if (sex) return fit; [[fallthrough]];
+    case 38: case 107: case 75: case 102: case 87: case 66: return fit * .8f;
     default: return fit;
     }
 }
@@ -1321,8 +1334,7 @@ uint32_t RetailRaceHelmetMask(uint32_t race) {
 }
 
 // Dracthyr Visage: the male is a Blood Elf (their ChrRaces prefix), the female has the Human female body.
-// Female Vrykul: the Human helmets of her race's prefix are smaller than her head, the Gnome ones fit.
-uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return race == 18 && sex == 1 ? 7 : (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
+uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
 
 bool RetailRaceHidesArmor(CCharacterComponent* character) {
     return character && Retail::Ethereal::HidesArmor(character->m_data.m_preferences.m_raceID,
