@@ -95,7 +95,7 @@ inline constexpr Belt kBelts[] = {
     {"creature\\trolllich\\lichplayerfemale.m2", 69, 7, 0.13f, 1.33f, 1.00f},
     {"creature\\mogu\\moguplayermale.m2", 138, 2, 0.39f, 1.23f, 1.00f},
     {"creature\\lostone\\lostoneplayer.m2", 115, 1, 0.09f, 1.05f, 1.00f},
-    {"character\\dreamtalon\\male\\dreamtalonmale.m2", 92, 3, -0.06f, 1.00f, 1.20f},
+    {"character\\dreamtalon\\male\\dreamtalonmale.m2", 92, 3, -0.15f, 0.965f, 1.45f},
     {"character\\tortollanall\\male\\tortollanplayer.m2", 156, 3, 0.56f, 0.85f, 1.00f},
 };
 
@@ -115,15 +115,24 @@ inline const HeadSeat* HeadOf(const char* body, uint32_t bones = 0) {
     return nullptr;
 }
 
+inline bool SameName(const char* a, const char* b) {
+    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+    for (; *a && low(*a) == low(*b); a++, b++) {}
+    return low(*a) == low(*b);
+}
+
 // `code` + helmet file name without its _xxm ending: a helmet made for that head, which fits the race's own socket.
 inline bool HasOwnHelm(const char* code, const char* name, int sex) {
-    const auto same = [](const char* a, const char* b) {
-        const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
-        for (; *a && low(*a) == low(*b); a++, b++) {}
-        return low(*a) == low(*b);
-    };
-    for (const OwnHelm& h : kOwnHelms) if ((h.sexes >> sex & 1) && same(h.code, code) && same(h.name, name)) return true;
+    for (const OwnHelm& h : kOwnHelms) if ((h.sexes >> sex & 1) && SameName(h.code, code) && SameName(h.name, name)) return true;
     return false;
+}
+
+#include "Engine/Source/Model2/CollectionBigHelms.inc"
+
+// Whose helmet file a Dreamtalon wears: the open Tauren cut leaves his muzzle free, except where that art is oversized.
+inline int DreamtalonHelmRace(const char* name) {
+    for (const char* big : kBigTaurenHelms) if (SameName(big, name)) return 1;
+    return 6;
 }
 
 inline const HeadSeat* HelmSeat(uint32_t link, const char* file, const char* body, uint32_t bones) {

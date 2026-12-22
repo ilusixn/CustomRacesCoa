@@ -87,13 +87,13 @@ namespace CreatureAppearance
         {4, 3, 1},
     }};
 
-    // CoA: no armor customisation for the Saberon (Outfit Style and Armor Color have one choice, the default look).
+    // CoA: no armor customisation for the Saberon (one choice each); the fifth option is the eye colour, 0 = painted.
     inline constexpr std::array<Option, 5> SaberonMale = {{
         {0, 4, 1},
         {1, 1, 1},
         {2, 1, 1},
         {3, 3, 1},
-        {4, 1, 1},
+        {4, 11, 1},
     }};
 
     inline constexpr std::array<Option, 5> DrakkinMale = {{

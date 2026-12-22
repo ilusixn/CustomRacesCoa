@@ -514,9 +514,11 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
     CM2Model* body = this->m_data.m_model;
     if (body && body->m_shared && CollectionFit::HeadOf(body->m_shared->m_fileName)) {
         *ext = 0;
-        const bool own = CollectionFit::HasOwnHelm(raceRec->m_clientPrefix, path + strlen("Item\\ObjectComponents\\Head\\"), ItemArtSex(this->m_data.m_preferences));
+        const char* name = path + strlen("Item\\ObjectComponents\\Head\\");
+        const bool own = CollectionFit::HasOwnHelm(raceRec->m_clientPrefix, name, ItemArtSex(this->m_data.m_preferences));
+        const int donor = strstr(body->m_shared->m_fileName, "dreamtalon") ? CollectionFit::DreamtalonHelmRace(name) : 1;
         *ext = '_';
-        const auto* human = g_chrRacesDB.GetRecord(strstr(body->m_shared->m_fileName, "dreamtalon") ? 6 : 1);   // his muzzle needs the open Tauren cut
+        const auto* human = g_chrRacesDB.GetRecord(donor);
         if (!own && human) raceRec = human;
     }
     strcpy(ext + 1, raceRec->m_clientPrefix);
