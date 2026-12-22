@@ -3758,6 +3758,13 @@ void CCharacterComponent::GeosRenderPrep() {
         const bool shown[] = {chest || this->m_itemDisplayID[ITEMSLOT_SHIRT] || this->m_itemDisplayID[ITEMSLOT_TABARD],
             robed || this->m_itemDisplayID[ITEMSLOT_PANTS], chest || this->m_itemDisplayID[ITEMSLOT_BRACERS] || this->m_itemDisplayID[ITEMSLOT_GLOVES], this->m_itemDisplayID[ITEMSLOT_BELT] != 0};
         for (uint32_t i = 0; i < 4; i++) this->m_data.m_model->SetGeometryVisible(2101 + i, 2101 + i, shown[i]);
+
+        // Teeth 2111-2116 follow the facial hair choice, jewelry 2121-2124 the hair style choice; an unknown choice keeps natural teeth
+        const auto& look = this->m_data.m_preferences;
+        const uint32_t teeth = look.m_facialHairId >= 0 && look.m_facialHairId < 6 ? look.m_facialHairId : 0;
+        this->m_data.m_model->SetGeometryVisible(2111, 2130, 0);
+        this->m_data.m_model->SetGeometryVisible(2111 + teeth, 2111 + teeth, 1);
+        if (look.m_hairStyleId > 0) this->m_data.m_model->SetGeometryVisible(2120 + look.m_hairStyleId, 2120 + look.m_hairStyleId, 1);
     }
 
     RetailRaceEquipment(this);
