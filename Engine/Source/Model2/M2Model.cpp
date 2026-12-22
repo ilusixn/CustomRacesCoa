@@ -137,9 +137,9 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
         frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
         return true;
     }
-    if (const auto* hip = CollectionFit::HolsterOf(own, parent->m_shared->m_fileName)) {
-        if (hip->bone >= body.m_bones.m_count) return false;
-        frame = AttachmentFrame{parent, child->m_shared, &body, hip->bone, C3Vector(hip->x, hip->y, hip->z), 1.f, MakeTurn(hip->qx, hip->qy, hip->qz, hip->qw)};
+    if (const auto* seat = CollectionFit::SocketSeatOf(own, parent->m_shared->m_fileName)) {
+        if (seat->bone >= body.m_bones.m_count) return false;
+        frame = AttachmentFrame{parent, child->m_shared, &body, seat->bone, C3Vector(seat->x, seat->y, seat->z), seat->scale, MakeTurn(seat->qx, seat->qy, seat->qz, seat->qw)};
         return true;
     }
     if (const auto* head = CollectionFit::HelmSeat(own, child->m_shared->m_fileName, parent->m_shared->m_fileName, body.m_bones.m_count)) {

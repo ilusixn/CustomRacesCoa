@@ -1288,7 +1288,7 @@ float RetailRacePreviewScale(uint32_t race, uint32_t sex) {
     switch (race) {
     // user 12-02: Vrykul, Kyrian, Centaur, Faceless One, Highmountain Tauren still overflow the creator / character screen (their
     // stand poses, horns and wings outgrow the bind-pose heights above) -> a fifth smaller there; in-game size untouched
-    case 18: if (sex) return fit; [[fallthrough]];
+    case 18: if (sex) return 1.22f; [[fallthrough]];   // her player body is 1.87 tall: same stage height as before
     case 38: case 107: case 75: case 102: case 87: case 66: return fit * .8f;
     default: return fit;
     }

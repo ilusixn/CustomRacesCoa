@@ -132,20 +132,12 @@ inline const HeadSeat* HelmSeat(uint32_t link, const char* file, const char* bod
     return HeadOf(body, bones);
 }
 
-// Qiraji wings leave no room on the back: sheathed weapons hang at the hips, shields low on the back (scratch_bugs/hip.py).
-struct Holster { const char* body; uint32_t link, bone; float x, y, z, qx, qy, qz, qw; };
-inline constexpr Holster kHolsters[] = {
-    {"creature\\quirajbattleguard\\qirajimale.m2", 32, 3, 0.027f, 0.353f, 1.196f, -0.3138f, -0.0684f, 0.9461f, 0.0416f},
-    {"creature\\quirajbattleguard\\qirajimale.m2", 33, 3, -0.016f, -0.245f, 1.224f, -0.2505f, 0.1109f, 0.9608f, 0.0432f},
-    {"creature\\quirajbattleguard\\qirajimale.m2", 28, 3, -0.201f, 0.071f, 1.271f, 0.4131f, -0.4658f, 0.4885f, 0.6114f},
-    {"creature\\quirajbattleguard\\qirajifemale.m2", 32, 3, 0.020f, 0.315f, 1.029f, -0.3138f, -0.0684f, 0.9461f, 0.0416f},
-    {"creature\\quirajbattleguard\\qirajifemale.m2", 33, 3, -0.019f, -0.223f, 1.054f, -0.2505f, 0.1109f, 0.9608f, 0.0432f},
-    {"creature\\quirajbattleguard\\qirajifemale.m2", 28, 3, -0.184f, 0.064f, 1.131f, 0.4131f, -0.4658f, 0.4885f, 0.6114f},
-};
+// Sockets that are missing room, flipped or oversized in the model: Qiraji hips, some shoulders, shields and sheathed weapons.
+struct SocketSeat { const char* body; uint32_t link, bone; float x, y, z, qx, qy, qz, qw, scale; };
+#include "Engine/Source/Model2/CollectionSeats.inc"
 
-inline const Holster* HolsterOf(uint32_t link, const char* body) {
-    const uint32_t at = link == 26 || link == 30 ? 32 : link == 27 || link == 31 ? 33 : link;
-    if (body && (at == 28 || at == 32 || at == 33)) for (const Holster& h : kHolsters) if (h.link == at && std::strcmp(h.body, body) == 0) return &h;
+inline const SocketSeat* SocketSeatOf(uint32_t link, const char* body) {
+    if (body && link <= 33) for (const SocketSeat& s : kSocketSeats) if (s.link == link && std::strcmp(s.body, body) == 0) return &s;
     return nullptr;
 }
 

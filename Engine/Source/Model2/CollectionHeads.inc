@@ -3,7 +3,7 @@ inline constexpr HeadSeat kHeads[] = {
     {"character\\kultiran\\male\\kultiranmale.m2", 195, 38, -0.004f, 0.000f, 2.656f, 1.491f, -0.00000f, 1.00000f},
     {"character\\kultiran\\female\\kultiranfemale.m2", 192, 32, 0.067f, 0.000f, 2.409f, 1.375f, -0.00000f, 1.00000f},
     {"character\\vrykul\\male\\vrykulmale.m2", 134, 18, 0.403f, 0.000f, 4.643f, 2.352f, -0.00000f, 1.00000f},
-    {"character\\vrykul\\female\\vrykulfemale.m2", 124, 18, 0.130f, 0.000f, 2.290f, 1.450f, -0.00000f, 1.00000f},
+    {"character\\vrykul\\female\\vrykulfemale.m2", 219, 200, 0.052f, 0.000f, 1.879f, 1.070f, 0.00000f, 1.00000f},
     {"character\\vulpera\\male\\vulperamale.m2", 216, 56, -0.050f, 0.000f, 1.340f, 1.380f, -0.00000f, 1.00000f},
     {"character\\vulpera\\female\\vulperafemale.m2", 222, 59, -0.050f, 0.000f, 1.330f, 1.380f, -0.00000f, 1.00000f},
     {"character\\pandaren\\male\\pandamale.m2", 206, 37, 0.270f, 0.000f, 2.450f, 2.300f, -0.00000f, 1.00000f},

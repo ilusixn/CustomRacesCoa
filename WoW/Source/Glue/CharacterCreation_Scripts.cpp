@@ -320,7 +320,7 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
     if (!lua_isnumber(L, 1)) {
         // CoA: class showcase (CharacterCreate.lua): EA_ANIM <AnimationData id> plays it on the creator model and returns its
         // length in ms, 0 when the model has no such animation, -1 while the model is still loading. A third argument blends over
-        // that many ms and also waits (-1) for an animation kept in its own file.
+        // that many ms and also waits (-1) for an animation kept in its own file; a true fourth one loads it without playing.
         if (lua_isstring(L, 1) && !std::strcmp(lua_tostring(L, 1), "EA_ANIM")) {
             CM2Model* model = CCharacterCreation::m_character ? CCharacterCreation::m_character->m_data.m_model : nullptr;
             const uint32_t id = static_cast<uint32_t>(static_cast<int64_t>(luaL_checknumber(L, 2)));
@@ -331,9 +331,13 @@ static int32_t Script_CycleCharCustomization(lua_State* L) {
                 const uint16_t index = model->HasSequence(id) ? model->FindSequenceIndex(data, id, 0) : 0xFFFF;
                 if (index < data->m_sequences.m_count) {
                     const uint32_t blend = lua_isnumber(L, 3) ? static_cast<uint32_t>(lua_tonumber(L, 3)) : 0;
-                    if (blend && !(data->m_sequences[index].m_flags & 0x20)) {
+                    if (!(data->m_sequences[index].m_flags & 0x20)) {   // not in memory: playing it now would hold the old pose
                         model->LoadSequence(id);
-                        lua_pushnumber(L, -1);
+                        lua_pushnumber(L, blend ? -1 : 0);
+                        return 1;
+                    }
+                    if (lua_toboolean(L, 4)) {                          // only asked whether it is ready
+                        lua_pushnumber(L, data->m_sequences[index].m_duration);
                         return 1;
                     }
                     duration = data->m_sequences[index].m_duration;
