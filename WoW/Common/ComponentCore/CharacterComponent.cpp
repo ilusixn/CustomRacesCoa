@@ -594,7 +594,7 @@ void CCharacterComponent::RemoveLinkpt(CM2Model* model, GEOCOMPONENTLINKS link) 
         }
     }
 
-    if (model && model->IsLoaded(0, 0) && (link == ATTACH_HELM || model->HasAttachment(link))) {
+    if (model && model->IsLoaded(0, 0) && (link == ATTACH_HELM || model->HasAttachment(link) || CollectionFit::SocketSeatOf(link, model->m_shared->m_fileName))) {
         model->DetachAllChildrenById(link);
     }
 }
@@ -1817,7 +1817,14 @@ void CCharacterComponent::ReplaceExtraSkinTexture(const char* debug) {
         return;
     }
 
-    const char* textureName = CCharacterComponent::s_chrVarArray[this->m_data.m_preferences.m_raceID * 2 + this->m_data.m_preferences.m_sexID].m_variation[CHARTEXTUREVAR_SKIN].m_variation[0].m_color[this->m_data.m_preferences.m_skinID]->m_textureName[1];
+    CharSectionsRec* const rec = this->GetSectionsRecord(CHARTEXTUREVAR_SKIN, 0, this->m_data.m_preferences.m_skinID, nullptr);
+
+    if (!rec) {
+        DebugLog("**** CharSections hole: race %d sex %d var %d color %d\n", static_cast<int32_t>(this->m_data.m_preferences.m_raceID), static_cast<int32_t>(this->m_data.m_preferences.m_sexID), static_cast<int32_t>(CHARTEXTUREVAR_SKIN), static_cast<int32_t>(this->m_data.m_preferences.m_skinID));
+        return;
+    }
+
+    const char* textureName = rec->m_textureName[1];
 
     if (!*textureName) {
         return;
@@ -1853,7 +1860,14 @@ void CCharacterComponent::ReplaceHairTexture(int32_t hairStyleID, const char* de
         return;
     }
 
-    const char* textureName = CCharacterComponent::s_chrVarArray[this->m_data.m_preferences.m_raceID * 2 + this->m_data.m_preferences.m_sexID].m_variation[CHARTEXTUREVAR_HAIR].m_variation[hairStyleID].m_color[this->m_data.m_preferences.m_hairColorId]->m_textureName[0];
+    CharSectionsRec* const rec = this->GetSectionsRecord(CHARTEXTUREVAR_HAIR, hairStyleID, this->m_data.m_preferences.m_hairColorId, nullptr);
+
+    if (!rec) {
+        DebugLog("**** CharSections hole: race %d sex %d var %d color %d\n", static_cast<int32_t>(this->m_data.m_preferences.m_raceID), static_cast<int32_t>(this->m_data.m_preferences.m_sexID), static_cast<int32_t>(CHARTEXTUREVAR_HAIR), static_cast<int32_t>(this->m_data.m_preferences.m_hairColorId));
+        return;
+    }
+
+    const char* textureName = rec->m_textureName[0];
 
     if (!*textureName) {
         return;
@@ -1880,15 +1894,15 @@ void CCharacterComponent::LoadBaseVariation(CHARTEXTUREVARIATIONS variation, int
         }
     }
 
-    HTEXTURECACHE& texture = this->m_baseVariation[variation].m_texture[textureIndex];
-
-    if (texture) {
-        TextureCacheDestroyTexture(texture);
-        texture = nullptr;
-    }
-
     // Retail races compose their skin from Retail data, not CharSections.dbc.
     if (RetailRaceActive(this)) {
+        HTEXTURECACHE& retailTexture = this->m_baseVariation[variation].m_texture[textureIndex];
+
+        if (retailTexture) {
+            TextureCacheDestroyTexture(retailTexture);
+            retailTexture = nullptr;
+        }
+
         this->SetDirtySections(1 << section);
         return;
     }
@@ -1898,7 +1912,21 @@ void CCharacterComponent::LoadBaseVariation(CHARTEXTUREVARIATIONS variation, int
         return;
     }
 
-    const char* textureName = CCharacterComponent::s_chrVarArray[this->m_data.m_preferences.m_raceID * 2 + this->m_data.m_preferences.m_sexID].m_variation[variation].m_variation[variationIndex].m_color[colorIndex]->m_textureName[textureIndex];
+    CharSectionsRec* const rec = this->GetSectionsRecord(variation, variationIndex, colorIndex, nullptr);
+
+    if (!rec) {
+        DebugLog("**** CharSections hole: race %d sex %d var %d color %d\n", static_cast<int32_t>(this->m_data.m_preferences.m_raceID), static_cast<int32_t>(this->m_data.m_preferences.m_sexID), static_cast<int32_t>(variation), static_cast<int32_t>(colorIndex));
+        return;
+    }
+
+    HTEXTURECACHE& texture = this->m_baseVariation[variation].m_texture[textureIndex];
+
+    if (texture) {
+        TextureCacheDestroyTexture(texture);
+        texture = nullptr;
+    }
+
+    const char* textureName = rec->m_textureName[textureIndex];
 
     if (*textureName) {
         strcpy(s_pathEnd, textureName);
@@ -2057,7 +2085,7 @@ void CCharacterComponent::SetSkinColor(int32_t skinID, bool loadHair, bool rende
             this->m_baseVariation[VARIATION_UNDERWEAR].m_texture[1] = nullptr;
         }
 
-        if (*underwearRec->m_textureName[0] && CopyStringToBuffer(underwearRec->m_textureName[0], s_pathEnd)) {
+        if (underwearRec && *underwearRec->m_textureName[0] && CopyStringToBuffer(underwearRec->m_textureName[0], s_pathEnd)) {
             this->m_baseVariation[VARIATION_UNDERWEAR].m_texture[0] = TextureCacheCreateTexture(s_path);
 
             if (!this->m_baseVariation[VARIATION_UNDERWEAR].m_texture[0]) {
@@ -2065,7 +2093,7 @@ void CCharacterComponent::SetSkinColor(int32_t skinID, bool loadHair, bool rende
             }
         }
 
-        if (*underwearRec->m_textureName[1] && CopyStringToBuffer(underwearRec->m_textureName[1], s_pathEnd)) {
+        if (underwearRec && *underwearRec->m_textureName[1] && CopyStringToBuffer(underwearRec->m_textureName[1], s_pathEnd)) {
             this->m_baseVariation[VARIATION_UNDERWEAR].m_texture[1] = TextureCacheCreateTexture(s_path);
 
             if (!this->m_baseVariation[VARIATION_UNDERWEAR].m_texture[1]) {
@@ -2877,7 +2905,7 @@ bool CCharacterComponent::SetPrevFacialFeature(COMPONENT_CONTEXT context) {
 
     CharSectionsRec* keepRec = ComponentGetSectionsRecord(CCharacterComponent::s_chrVarArray, this->m_data.m_preferences.m_raceID, this->m_data.m_preferences.m_sexID, CHARTEXTUREVAR_FACIALHAIR, facialHairID, this->m_data.m_preferences.m_hairColorId, nullptr);
 
-    if (ComponentFlagsMatch(keepRec->m_flags, selection)) {
+    if (keepRec && ComponentFlagsMatch(keepRec->m_flags, selection)) {
         this->SetBeardStyle(keepRec->m_variationIndex, true, nullptr);
     } else {
         this->SetHairColor(rec->m_colorIndex, false, nullptr);

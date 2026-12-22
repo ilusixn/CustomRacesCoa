@@ -322,6 +322,13 @@ int32_t CVar::SaveCvar(const char* name, const char* value, void* arg) {
 // CoA: AscCVarHooks.cpp:Hook766640 -- SaveCvar's body, which the DLL's own lastCharacterIndex write calls directly.
 int32_t CVar::WriteCvarLine(const char* name, const char* value, void* arg) {
     char line[260];
+
+    // CoA: a value too long for the line (the HD status cvars) lost its closing quote, and the next SETs in Config.wtf
+    // were read as part of it (gxApi, lumenveil): such a value is not saved.
+    if (SStrLen(name) + SStrLen(value) + 8 >= sizeof(line) || std::strpbrk(value, "\"\r\n")) {
+        return 1;
+    }
+
     SStrPrintf(line, sizeof(line), "SET %s \"%s\"\n", name, value);
 
     uint32_t written = 0;
@@ -742,6 +749,17 @@ int32_t CVar::LogAll(char* buffer, uint32_t size, uint32_t category, uint32_t ex
     return CVar::IterateForArchive(category, excludeFlags, CVar::LogCvar, &log);
 }
 
+// The console command borrows the variable's name: drop it first, or the next world entry compares against freed memory.
+static CVar* DeleteCVarNode(CVar* var) {
+    CONSOLECOMMAND* command = g_consoleCommandHash.Ptr(var->m_key.m_str);
+
+    if (command && command->m_key.m_str == var->m_key.m_str) {
+        g_consoleCommandHash.Delete(command);
+    }
+
+    return s_registeredCVars.DeleteNode(var);
+}
+
 // VERIFY: da3d65c9 manual
 // OFFSET: 0x00767350
 void CVar::DeleteCharacterCVars() {
@@ -749,7 +767,7 @@ void CVar::DeleteCharacterCVars() {
 
     while (var) {
         if ((var->m_flags & CVAR_ARCHIVE) && (var->m_flags & 0x30) == 0x20) {
-            var = s_registeredCVars.DeleteNode(var);
+            var = DeleteCVarNode(var);
         } else {
             var = s_registeredCVars.Next(var);
         }
@@ -763,7 +781,7 @@ void CVar::DeleteAccountCVars() {
 
     while (var) {
         if ((var->m_flags & CVAR_ARCHIVE) && (var->m_flags & 0x30) == 0x10) {
-            var = s_registeredCVars.DeleteNode(var);
+            var = DeleteCVarNode(var);
         } else {
             var = s_registeredCVars.Next(var);
         }

@@ -10,6 +10,7 @@
 #include "CoA/Source/Runtime/ClientState.h"
 #include "CoA/Source/Runtime/Packets.h"
 #include "CoA/Source/Runtime/Read.h"
+#include "CoA/Source/Runtime/Timer.h"
 #include "Engine/Source/Storm/H/storm.h"
 #include "WoW/Source/DB/DBClient/DBClient.h"
 #include "WoW/Source/DB/WowClientDB.h"
@@ -293,10 +294,39 @@ namespace {
         return 1;
     }
 
-    void RestartSound() {   // 0x4C6230(1), Sleep(200), 0x4C82E0(1)
+    // The server sends a burst of sound rows on world entry; restarting sound for each froze the client for seconds.
+    constexpr uint32_t kSoundRestartQuietMs = 500;
+    bool g_soundRestartPending = false;
+    uint32_t g_soundRestartAsked = 0;
+    uint32_t g_soundRestartArmed = 0;
+
+    int32_t SoundRestartTimer(const void*, void*) {
+        const uint32_t idle = GetTickCount() - g_soundRestartAsked;
+
+        if (idle < kSoundRestartQuietMs) {
+            g_soundRestartArmed = GetTickCount();
+            CoA::Timer::Schedule(kSoundRestartQuietMs - idle, SoundRestartTimer, nullptr);
+            return 0;
+        }
+
+        g_soundRestartPending = false;
         SI2::ShutDown(1);
         Sleep(200);
         SI2::Init(1);
+        return 0;
+    }
+
+    void RequestSoundRestart() {
+        g_soundRestartAsked = GetTickCount();
+
+        // A timer that never fired is armed again.
+        if (g_soundRestartPending && g_soundRestartAsked - g_soundRestartArmed < 5000) {
+            return;
+        }
+
+        g_soundRestartPending = true;
+        g_soundRestartArmed = g_soundRestartAsked;
+        CoA::Timer::Schedule(kSoundRestartQuietMs, SoundRestartTimer, nullptr);
     }
 
     void RestartAchievements() {   // 0x5B4F00, 0x5B6DF0
@@ -333,7 +363,7 @@ void CoA::ClientDbcPatchClient::Init() {
     // system restarts.
     Afters()[0x92D] = [](void*, bool inserted) {
         if (!inserted) {
-            RestartSound();
+            RequestSoundRestart();
         }
     };
     // 0x92E SPELL_VISUAL_KIT_MODEL_ATTACH (FUN_10233480), either path: on a development realm the model attach lookup
@@ -355,7 +385,7 @@ void CoA::ClientDbcPatchClient::Init() {
     // 0x98A / 0x98B SOUND_ENTRIES_ADVANCED / SOUND_ENTRIES (FUN_10230900 / FUN_10230ac0), either path: the sound system
     // restarts.
     Afters()[0x98A] = [](void*, bool) {
-        RestartSound();
+        RequestSoundRestart();
     };
     Afters()[0x98B] = Afters()[0x98A];
 }

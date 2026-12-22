@@ -39,6 +39,11 @@ namespace CoA::Appearance::detail {
     Manager& M();
     bool& BrowserDirty();   // AppearancesEntryContainer (+0xC) reset flag, read by the browser
 
+    // Not in the original: the wardrobe only refilters while shown, so reopened it paged the old order until a relog.
+    // Collection changes now mark it stale and the browser re-runs its last filter.
+    void MarkCollectionStale();
+    void ClearBrowserCollectionState();   // last filter + stale flag (OnGlueScreen / ResetBrowser)
+
     inline uint32_t U32(const uint8_t* r, uint32_t off) {
         uint32_t v;
         memcpy(&v, r + off, 4);

@@ -181,6 +181,13 @@ void ConsoleDetectDetectHardware(Hardware& hardware, bool& changed) {
             SetVideoIdx(hardware);
         }
 
+        // CoA: an adapter the table does not know gets a generic row instead of ending the program.
+        for (uint32_t id : { 1u, 168u, 169u, 170u }) {
+            if (!hardware.m_videoID && g_videoHardwareDB.m_numRecords && g_videoHardwareDB.GetRecord(id)) {
+                hardware.m_videoID = id;
+            }
+        }
+
         if (!hardware.m_videoID) {
             ShowFatalMessageBox(11, "Failed to find a suitable display device.  Exiting program.");
         }

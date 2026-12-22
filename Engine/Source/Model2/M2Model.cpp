@@ -6704,7 +6704,7 @@ void CM2Model::AttachToParent(CM2Model* parent, uint32_t id, const C3Vector* pos
 
         if (index == 0xFFFF && !attachToRoot) {
             // wardrobe pieces on a skeleton without that socket: keep them, ResolveCollectionFrame seats them
-            if (this->m_shared && (CollectionFit::Piece(id, this->m_shared->m_fileName) ||
+            if (this->m_shared && (CollectionFit::Piece(id, this->m_shared->m_fileName) || CollectionFit::SocketSeatOf(id, parent->m_shared->m_fileName) ||
                 CollectionFit::BeltOf(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count) ||
                 CollectionFit::HelmSeat(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count))) {
                 attachToRoot = 1;

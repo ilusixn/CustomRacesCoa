@@ -1101,8 +1101,9 @@ void FitLegacyHelmet(CCharacterComponent* character) {
     // Dracthyr Visage male (retail races 52 / 70): the elf-sized head wears the stock crown too small.
     if (!prefs.m_sexID && (RetailRaceId(prefs.m_raceID) == 52 || RetailRaceId(prefs.m_raceID) == 70) && EffectiveForm(character, RetailRaceId(prefs.m_raceID)) == app::FormVisage) scale = 1.18f;
     if (Retail::Ethereal::Race(prefs.m_raceID)) {   // the head wrappings are thicker than the Night Elf head the crown comes from
-        crown.z += .04f;
-        scale = 1.15f;
+        crown.x += .02f;
+        crown.z += .10f;
+        scale = 1.40f;
     }
     if (ShowsDragon(character)) scale = .0001f;
     if (!helmet->SetAttachmentFrame(head, crown, scale)) return;
@@ -1333,8 +1334,8 @@ uint32_t RetailRaceHelmetMask(uint32_t race) {
     return donor && donor < 32 ? uint32_t{1} << donor : 0;
 }
 
-// Dracthyr Visage: the male is a Blood Elf (their ChrRaces prefix), the female has the Human female body.
-uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
+// Dracthyr Visage heads, both sexes, fit the Blood Elf helmets (their ChrRaces prefix).
+uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t) { return Retail::HelmetModelRace(race); }
 
 bool RetailRaceHidesArmor(CCharacterComponent* character) {
     return character && Retail::Ethereal::HidesArmor(character->m_data.m_preferences.m_raceID,

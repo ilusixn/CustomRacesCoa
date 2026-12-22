@@ -37,6 +37,12 @@ namespace {
     std::vector<uint32_t> s_known;              // +0x00
     std::unordered_set<uint32_t> s_knownSet;    // +0x10
 
+    // Not in the original: the Lua side caches `owned` until HOT_PATCH_VANITY_COLLECTION, which only 0x573 fired.
+    // Every ownership change now fires it.
+    void SignalOwnershipChanged(uint32_t id) {
+        CoA::Events::Signal("HOT_PATCH_VANITY_COLLECTION", "%u", id);
+    }
+
     uint32_t Rec(const VanityRecord* row, uint32_t i) {
         return row->f[i];
     }
@@ -735,8 +741,9 @@ bool CoA::VanityCollection::Owned(uint32_t item) {
 
 // 0x6F7: u32 n, n x u32
 int32_t CoA::VanityCollection::OnList(void* param, uint32_t opcode, uint32_t time, CDataStore* msg) {
+    std::unordered_set<uint32_t> previous;
+    previous.swap(s_knownSet);
     s_known.clear();
-    s_knownSet.clear();
     uint32_t n = CoA::Read::U32(msg);
 
     for (uint32_t i = 0; i < n && !CoA::Read::Failed(msg); ++i) {
@@ -750,6 +757,22 @@ int32_t CoA::VanityCollection::OnList(void* param, uint32_t opcode, uint32_t tim
         s_knownSet.insert(id);
     }
 
+    if (previous.empty()) {   // the login list: nothing was read before it
+        return 1;
+    }
+
+    for (uint32_t id : s_knownSet) {
+        if (!previous.count(id)) {
+            SignalOwnershipChanged(id);
+        }
+    }
+
+    for (uint32_t id : previous) {
+        if (!s_knownSet.count(id)) {
+            SignalOwnershipChanged(id);
+        }
+    }
+
     return 1;
 }
 
@@ -757,7 +780,9 @@ int32_t CoA::VanityCollection::OnList(void* param, uint32_t opcode, uint32_t tim
 int32_t CoA::VanityCollection::OnAdd(void* param, uint32_t opcode, uint32_t time, CDataStore* msg) {
     uint32_t id = CoA::Read::U32(msg);
     s_known.push_back(id);
-    s_knownSet.insert(id);
+    if (s_knownSet.insert(id).second) {
+        SignalOwnershipChanged(id);
+    }
     return 1;
 }
 
@@ -765,7 +790,9 @@ int32_t CoA::VanityCollection::OnAdd(void* param, uint32_t opcode, uint32_t time
 int32_t CoA::VanityCollection::OnRemove(void* param, uint32_t opcode, uint32_t time, CDataStore* msg) {
     uint32_t id = CoA::Read::U32(msg);
     s_known.erase(std::remove(s_known.begin(), s_known.end(), id), s_known.end());
-    s_knownSet.erase(id);
+    if (s_knownSet.erase(id)) {
+        SignalOwnershipChanged(id);
+    }
     return 1;
 }
 
