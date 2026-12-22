@@ -1223,6 +1223,20 @@ void FitLowerAttachments(CCharacterComponent* character) {
             const auto& up = data->m_bones[helper.m_parentIndex].m_pivot;
             if (std::fabs(up.x - helper.m_pivot.x) + std::fabs(up.y - helper.m_pivot.y) + std::fabs(up.z - helper.m_pivot.z) < 0.001f) bone = helper.m_parentIndex;
         }
+        // Eredar and Lightforged use the Draenei skeleton: shin pieces follow the hock (the foot's parent), thigh pieces the knee's parent, as
+        // on the stock Draenei's own 56 / 57 / 60 / 61 sockets. The knee and hip sockets are other bones on it.
+        const uint32_t raceId = character->m_data.m_preferences.m_raceID;
+        const uint32_t part = (own - 55) % 4;   // 0 foot, 1 shin, 2 thigh
+        if ((raceId == 55 || raceId == 62) && part) {
+            const uint32_t id = part == 1 ? (own < 58 ? 48 : 47) : (own < 58 ? 7 : 8);
+            const uint16_t at = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
+            if (at < data->m_attachments.m_count && data->m_attachments[at].m_bone < data->m_bones.m_count) {
+                uint32_t joint = data->m_attachments[at].m_bone;
+                const uint32_t up = data->m_bones[joint].m_parentIndex;
+                if (up < data->m_bones.m_count && std::fabs(data->m_bones[up].m_pivot.z - data->m_bones[joint].m_pivot.z) < 0.03f) joint = up;   // socket helper
+                if (data->m_bones[joint].m_parentIndex < data->m_bones.m_count) bone = data->m_bones[joint].m_parentIndex;
+            }
+        }
         const bool fitted = piece->SetAttachmentFrame(bone, zero, 1.f);
         Log("collection piece %s race %u: id %u on socket %u bone %u %s", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID),
             unsigned(own), unsigned(bodyId), unsigned(bone), fitted ? "fitted" : "already fitted");

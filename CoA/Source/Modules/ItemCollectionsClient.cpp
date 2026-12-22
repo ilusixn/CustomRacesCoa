@@ -5,6 +5,7 @@
 #include "CoA/Source/Modules/ItemCollections.h"
 #include "CoA/Source/Modules/Modules.h"
 #include "CoA/Source/Runtime/ClientHooks.h"
+#include "Engine/Source/BlizzardCore/SFile2-Core.h"
 #include "Engine/Source/Model2/M2Model.h"
 #include "Engine/Source/Model2/M2Scene.h"
 #include "Engine/Source/Tempest/C44Matrix.h"
@@ -56,6 +57,50 @@ namespace {
     const char* RacePrefix(uint32_t race) {   // FUN_100b13f0: ChrRaces +0x18
         ChrRacesRec* rec = g_chrRacesDB.GetRecord(static_cast<int32_t>(race));
         return rec ? rec->m_clientPrefix : nullptr;
+    }
+
+    // Collection pieces are modelled in place on one race's body, so a wrong prefix leaves them floating beside the character (Eredar and
+    // Lightforged wore the Orc pieces) and a missing file shows the checkered cube. The closest classic body of each custom race, by the
+    // distance between their sockets (scratch_bugs/bodyfit.py).
+    const char* BodyPrefix(uint32_t race, uint32_t sex) {
+        switch (race) {
+            case 13: case 47: case 55: case 62: return "Dr";                                      // Worgen, Alpha Worgen, Eredar, Lightforged
+            case 16: case 61: case 63: case 70: case 71: case 78: case 79: case 104: case 109: case 110: case 114: case 118: return "Ni";
+            case 60: return "Be";                                                                 // Illidari Blood Elf
+            case 9: case 19: case 57: case 74: case 103: case 105: return "Gn";                   // Goblins, Vulpera, Grummle, Gilgoblin
+            case 68: case 69: return "Dw";                                                        // Earthen
+            case 20: case 29: case 98: case 100: return "Or";                                     // Pandaren, Drakonid
+            case 32: case 92: case 96: case 123: return "Hu";                                     // Forgotten, Wretched, The Twins, Mogu
+            case 99: return sex ? "Dw" : "Dr";                                                    // Drakkin
+            case 101: return "Tr";                                                                // Venthyr
+            default: return nullptr;
+        }
+    }
+
+    // The code of the few pieces made for the race itself (its ChrRaces prefix can name another race).
+    const char* OwnPrefix(uint32_t race) {
+        switch (race) {
+            case 9: case 57: return "Go";
+            case 12: return "Za";
+            case 13: case 47: return "Wo";
+            case 16: return "Kt";
+            case 20: case 29: return "Pa";
+            case 19: case 74: return "Vu";
+            default: return nullptr;
+        }
+    }
+
+    const char* ModelPrefix(const std::string& stem, uint32_t race, uint32_t sex) {
+        const bool body = stem.find("\\Collections\\") != std::string::npos;   // helmets keep the race's own (tuned) prefix first
+        const char* const order[] = { OwnPrefix(race), body ? BodyPrefix(race, sex) : nullptr, RacePrefix(race), BodyPrefix(race, sex) };
+
+        for (const char* prefix : order) {
+            if (prefix && *prefix && SFile::FileExists((stem + "_" + prefix + (sex == 0 ? "_M.m2" : "_F.m2")).c_str())) {
+                return prefix;
+            }
+        }
+
+        return nullptr;
     }
 
     void ScaleModel(void* model, float scale) {   // FUN_102bd4d0 + 0x4D8630
@@ -147,6 +192,7 @@ void CoA::ItemCollectionsClient::Init() {
     d.detach = Detach;
     d.addLink = AddLink;
     d.racePrefix = RacePrefix;
+    d.modelPrefix = ModelPrefix;
     d.scaleModel = ScaleModel;
     CoA::ClientHooks::afterCreateModel.Add(ModelCreated);
     g_m2ReleaseHook = ModelReleasing;
