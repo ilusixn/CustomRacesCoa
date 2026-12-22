@@ -1017,6 +1017,15 @@ void CCharacterComponent::PasteCrappyGreen(MipBits* dstMips, C2iVector& dstPos, 
     }
 }
 
+// CoA: a Dreamtalon wears this sheet only on his armour plates, so whatever no item paints stays see-through there (alpha tested).
+static thread_local bool s_bareSheet;
+
+// How much of a texel items have painted; on an ordinary, opaque skin it stays 0xFF. Doubled, so half-painted edges pass the test.
+static uint8_t Coverage(uint8_t below, uint32_t alpha) {
+    const uint32_t painted = alpha < 128 ? 2 * alpha : 255;
+    return static_cast<uint8_t>(painted > below ? painted : below);
+}
+
 // VERIFY: 6c996c19 manual
 // OFFSET: 0x004E83A0
 void CCharacterComponent::PasteOpaque(HTEXTURECACHE texture, const BlpPalPixel* pal, MipBits* dstMips, C2iVector& dstPos, uint32_t dstStride, C2iVector& srcPos, C2iVector& srcSize, TCTEXTUREINFO& srcInfo, uint32_t srcMipLevel, int32_t dstMipOffset) {
@@ -1116,7 +1125,7 @@ void CCharacterComponent::PasteTransparent4Bit(HTEXTURECACHE texture, const BlpP
                 uint32_t shift = 4 * (x & 1);
                 uint32_t a = (alpha[x] & (0xF << shift)) >> shift;
                 a |= a << 4;
-                pixel[3] = 0xFF;
+                pixel[3] = Coverage(pixel[3], a);
                 pixel[2] = ((255 - a) * pixel[2] + a * color.m_r) >> 8;
                 pixel[1] = ((255 - a) * pixel[1] + a * color.m_g) >> 8;
                 pixel[0] = ((255 - a) * pixel[0] + a * color.m_b) >> 8;
@@ -1163,7 +1172,7 @@ void CCharacterComponent::PasteTransparent8Bit(HTEXTURECACHE texture, const BlpP
             for (uint32_t x = 0; x < columns; x++, pixel += 4) {
                 const BlpPalPixel& color = pal[src[x]];
                 uint32_t a = alpha[x];
-                pixel[3] = 0xFF;
+                pixel[3] = Coverage(pixel[3], a);
                 pixel[2] = ((255 - a) * pixel[2] + a * color.m_r) >> 8;
                 pixel[1] = ((255 - a) * pixel[1] + a * color.m_g) >> 8;
                 pixel[0] = ((255 - a) * pixel[0] + a * color.m_b) >> 8;
@@ -3175,7 +3184,7 @@ void CCharacterComponent::PasteTransparent1BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         } else {
             const uint8_t* row0 = srcBase + rowOff0;
@@ -3216,7 +3225,7 @@ void CCharacterComponent::PasteTransparent1BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         }
 
@@ -3320,7 +3329,7 @@ void CCharacterComponent::PasteTransparent4BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         } else {
             const uint8_t* row0 = srcBase + rowOff0;
@@ -3367,7 +3376,7 @@ void CCharacterComponent::PasteTransparent4BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         }
 
@@ -3458,7 +3467,7 @@ void CCharacterComponent::PasteTransparent8BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         } else {
             const uint8_t* row0 = srcBase + rowOff0;
@@ -3497,7 +3506,7 @@ void CCharacterComponent::PasteTransparent8BitScale(HTEXTURECACHE texture, MipBi
                 dst[x].m_b = ((255 - a) * dst[x].m_b + a * srcB) >> 8;
                 dst[x].m_g = ((255 - a) * dst[x].m_g + a * srcG) >> 8;
                 dst[x].m_r = ((255 - a) * dst[x].m_r + a * srcR) >> 8;
-                dst[x].m_a = 0xFF;
+                dst[x].m_a = Coverage(dst[x].m_a, a);
             }
         }
 
@@ -3776,6 +3785,7 @@ void CCharacterComponent::GeosRenderPrep() {
 // VERIFY: f3bbc113 manual
 // OFFSET: 0x004EE0D0
 void CCharacterComponent::PrepSections() {
+    s_bareSheet = this->m_data.m_preferences.m_raceID == 64;
     for (int32_t section = 0; section < NUM_COMPONENT_SECTIONS; section++) {
         if (!((1 << section) & this->m_dirtySections)) {
             continue;
@@ -3829,6 +3839,7 @@ CComponentMipBits* CCharacterComponent::AllocComponentMipBits(EGxTexFormat forma
 // VERIFY: 7bf610ab manual
 // OFFSET: 0x004EE2A0
 void CCharacterComponent::RenderPrepAll() {
+    s_bareSheet = this->m_data.m_preferences.m_raceID == 64;
     this->SetTexturesDirty();
     this->m_dirtySections = 0xFFFFFFFF;
 
@@ -4919,6 +4930,17 @@ bool CCharacterComponent::SetPrevHairStyle(COMPONENT_CONTEXT context) {
     return true;
 }
 
+static void ClearCoverage(COMPONENT_SECTIONS section, MipBits* dstMips) {
+    if (!s_bareSheet) return;
+    const CompSectionInfo& info = s_sectionInfo[section];
+    for (uint32_t mip = 0; mip < CCharacterComponent::s_mipLevels && (s_textureSize >> mip); mip++) {
+        for (int32_t y = info.m_pos.y >> mip; y < (info.m_pos.y + info.m_size.y) >> mip; y++) {
+            C4Pixel* row = reinterpret_cast<C4Pixel*>(dstMips->m_mip[mip]) + y * (s_textureSize >> mip);
+            for (int32_t x = info.m_pos.x >> mip; x < (info.m_pos.x + info.m_size.x) >> mip; x++) row[x].m_a = 0;
+        }
+    }
+}
+
 // VERIFY: f3be180c auto
 // OFFSET: 0x004F07D0
 void CCharacterComponent::PasteFromSkin(COMPONENT_SECTIONS section, HTEXTURECACHE texture, MipBits* dstMips) {
@@ -4938,6 +4960,7 @@ void CCharacterComponent::PasteFromSkin(COMPONENT_SECTIONS section, HTEXTURECACH
 
     if (info.m_width < s_textureSize && info.m_height < s_textureSize) {
         CCharacterComponent::PasteScale(texture, dstMips, s_sectionInfo[section].m_pos, s_sectionInfo[section].m_pos, s_sectionInfo[section].m_size, info);
+        ClearCoverage(section, dstMips);
         return;
     }
 
@@ -4949,6 +4972,7 @@ void CCharacterComponent::PasteFromSkin(COMPONENT_SECTIONS section, HTEXTURECACH
     }
 
     CCharacterComponent::Paste(texture, dstMips, s_sectionInfo[section].m_pos, s_sectionInfo[section].m_pos, s_sectionInfo[section].m_size, info, mipLevel);
+    ClearCoverage(section, dstMips);
 }
 
 // VERIFY: c9c0de88 auto
@@ -5190,6 +5214,7 @@ void CCharacterComponent::ProcessFinishedRequest() {
 // VERIFY: f8ef570f auto
 // OFFSET: 0x004F0EE0
 void CCharacterComponent::ProcessComponentRequest(CComponentRequest* request) {
+    s_bareSheet = (request->m_flags & 0x4) != 0;
     MipBits* dstMips = request->m_mipBits->m_mipBits;
 
     if (request->m_format == GxTex_Dxt1) {
@@ -5459,6 +5484,7 @@ int32_t CCharacterComponent::ThreadInitialize() {
 void CCharacterComponent::CreateComponentRequest() {
     this->m_request = CCharacterComponent::AllocComponentRequest();
     this->m_request->m_format = this->m_gxTexFormat;
+    this->m_request->m_flags = (this->m_request->m_flags & ~0x4) | (this->m_data.m_preferences.m_raceID == 64 ? 0x4 : 0);
 
     for (int32_t section = 0; section < NUM_COMPONENT_SECTIONS; section++) {
         if ((1 << section) & this->m_dirtySections) {
@@ -5862,7 +5888,7 @@ bool CCharacterComponent::Init(ComponentData* data, const char* debug) {
 
     uint32_t dataFlags = this->m_data.m_flags;
 
-    if (dataFlags & 0x2) {
+    if ((dataFlags & 0x2) || this->m_data.m_preferences.m_raceID == 64) {   // the compressor drops the coverage
         this->m_gxTexFormat = CCharacterComponent::s_gxFormatHigh;
     }
 
