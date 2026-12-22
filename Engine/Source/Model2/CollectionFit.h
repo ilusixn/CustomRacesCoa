@@ -95,6 +95,7 @@ inline constexpr Belt kBelts[] = {
     {"creature\\trolllich\\lichplayerfemale.m2", 69, 7, 0.13f, 1.33f, 1.00f},
     {"creature\\mogu\\moguplayermale.m2", 138, 2, 0.39f, 1.23f, 1.00f},
     {"creature\\lostone\\lostoneplayer.m2", 115, 1, 0.09f, 1.05f, 1.00f},
+    {"character\\dreamtalon\\male\\dreamtalonmale.m2", 92, 3, -0.06f, 1.00f, 1.20f},
     {"character\\tortollanall\\male\\tortollanplayer.m2", 156, 3, 0.56f, 0.85f, 1.00f},
 };
 
@@ -129,6 +130,10 @@ inline const HeadSeat* HelmSeat(uint32_t link, const char* file, const char* bod
     if (link != 11 || !file || !std::strstr(file, "\\head\\")) return nullptr;
     const char* dot = std::strrchr(file, '.');
     if (!dot || dot - file < 5 || std::strncmp(dot - 4, "_vu", 3) == 0 || std::strncmp(dot - 4, "_jn", 3) == 0) return nullptr;
+    if (body && std::strstr(body, "\\dreamtalon\\") && std::strncmp(dot - 4, "_ta", 3) != 0) {   // its own row is for Tauren helmets; the others are smaller
+        static constexpr HeadSeat kOther = {"dreamtalon", 0, 40, 0.680f, 0.000f, 2.000f, 2.30f, -0.21644f, 0.97630f};
+        return &kOther;
+    }
     return HeadOf(body, bones);
 }
 
@@ -139,6 +144,19 @@ struct SocketSeat { const char* body; uint32_t link, bone; float x, y, z, qx, qy
 inline const SocketSeat* SocketSeatOf(uint32_t link, const char* body) {
     if (body && link <= 33) for (const SocketSeat& s : kSocketSeats) if (s.link == link && std::strcmp(s.body, body) == 0) return &s;
     return nullptr;
+}
+
+// A Dreamtalon swings two-handed melee weapons from its jaws: blade out to its right, grip between the teeth (scratch_bugs/dream).
+inline bool TwoHandedMelee(const char* file) {
+    const char* name = file ? std::strrchr(file, '\\') : nullptr;
+    name = name ? name + 1 : file;
+    if (!name || std::strstr(name, "bow") == name || std::strstr(name, "firearm") || std::strstr(name, "crossbow") || std::strstr(name, "fish")) return false;
+    return std::strstr(name, "2h") || std::strstr(name, "staff") || std::strstr(name, "stave") || std::strstr(name, "polearm");
+}
+
+inline const SocketSeat* MouthSeat(uint32_t link, const char* file, const char* body) {
+    static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.825f, -0.020f, 1.612f, 0.0000f, 0.0000f, -0.7071f, 0.7071f, 1.12f};
+    return link == 1 && body && std::strstr(body, "\\dreamtalon\\") && TwoHandedMelee(file) ? &kJaws : nullptr;
 }
 
 inline bool Piece(uint32_t link, const char* file) { return link >= 55 && link <= 63 && file && std::strstr(file, "collections"); }
@@ -301,6 +319,8 @@ inline constexpr Nudge kNudges[] = {
     {"skeletonmaleplayer", 63, 0.120f, 0.000f, 0.000f, 1.000f},
     {"snagtooth", 63, 0.000f, 0.000f, 0.000f, 0.000f},
     {"sporelingplayer", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"dreamtalonmale", 55, 0.000f, 0.000f, 0.000f, 0.000f},   // clawed feet stay bare
+    {"dreamtalonmale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
     {"surekiplayermale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
     {"surekiplayermale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
     {"tarasek", 58, 0.000f, -0.150f, 0.000f, 1.000f},

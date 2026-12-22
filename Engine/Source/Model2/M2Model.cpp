@@ -131,13 +131,15 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
         if (bone < 0) {
             const auto* belt = CollectionFit::BeltOf(own, child->m_shared->m_fileName, parent->m_shared->m_fileName, body.m_bones.m_count);
             if (belt) frame = AttachmentFrame{parent, child->m_shared, &body, belt->bone, C3Vector(belt->x, 0.f, belt->z), belt->scale};
+            if (belt && std::strstr(belt->body, "dreamtalon")) frame.turn = MakeTurn(0.f, .7071f, 0.f, .7071f);   // a level spine: the belt circles the belly
             return belt != nullptr;
         }
         if (height < 2.5f) return false;
         frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
         return true;
     }
-    if (const auto* seat = CollectionFit::SocketSeatOf(own, parent->m_shared->m_fileName)) {
+    const auto* jaws = CollectionFit::MouthSeat(own, child->m_shared->m_fileName, parent->m_shared->m_fileName);
+    if (const auto* seat = jaws ? jaws : CollectionFit::SocketSeatOf(own, parent->m_shared->m_fileName)) {
         if (seat->bone >= body.m_bones.m_count) return false;
         frame = AttachmentFrame{parent, child->m_shared, &body, seat->bone, C3Vector(seat->x, seat->y, seat->z), seat->scale, MakeTurn(seat->qx, seat->qy, seat->qz, seat->qw)};
         return true;

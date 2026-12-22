@@ -516,7 +516,7 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
         *ext = 0;
         const bool own = CollectionFit::HasOwnHelm(raceRec->m_clientPrefix, path + strlen("Item\\ObjectComponents\\Head\\"), ItemArtSex(this->m_data.m_preferences));
         *ext = '_';
-        const auto* human = g_chrRacesDB.GetRecord(1);
+        const auto* human = g_chrRacesDB.GetRecord(strstr(body->m_shared->m_fileName, "dreamtalon") ? 6 : 1);   // his muzzle needs the open Tauren cut
         if (!own && human) raceRec = human;
     }
     strcpy(ext + 1, raceRec->m_clientPrefix);
