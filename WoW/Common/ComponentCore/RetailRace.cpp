@@ -1091,8 +1091,8 @@ void FitLegacyHelmet(CCharacterComponent* character) {
         crown.z += .12f;
         scale = prefs.m_sexID ? 1.22f : 1.30f;
     }
-    // Dracthyr Visage (retail races 52 / 70): the elf-sized head wears the stock crown too small.
-    if ((RetailRaceId(prefs.m_raceID) == 52 || RetailRaceId(prefs.m_raceID) == 70) && EffectiveForm(character, RetailRaceId(prefs.m_raceID)) == app::FormVisage) scale = 1.18f;
+    // Dracthyr Visage male (retail races 52 / 70): the elf-sized head wears the stock crown too small.
+    if (!prefs.m_sexID && (RetailRaceId(prefs.m_raceID) == 52 || RetailRaceId(prefs.m_raceID) == 70) && EffectiveForm(character, RetailRaceId(prefs.m_raceID)) == app::FormVisage) scale = 1.18f;
     if (!helmet->SetAttachmentFrame(head, crown, scale)) return;
     Log("helmet fit race %u sex %u display %u model %s donor %s head frame %.6f %.6f %.6f",
         prefs.m_raceID, prefs.m_sexID, character->m_itemDisplayID[ITEMSLOT_HEAD], helmet->m_shared->m_fileName,
@@ -1167,7 +1167,8 @@ void FitFacelessShoulders(CCharacterComponent* character) {
 }
 
 // Knee (7, 8), hip (9, 10) and belt buckle (53) pieces: on tall or custom skeletons they came out far above the body (Nightborne, Void
-// Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket.
+// Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket. Wardrobe pieces
+// (links 55-63) are seated by CollectionFit.h.
 void FitLowerAttachments(CCharacterComponent* character) {
     CM2Model* parent = character->m_data.m_model;
     if (!parent || !(parent->m_fFlags & 1) || !parent->m_shared || !parent->m_shared->m_data) return;
@@ -1181,66 +1182,6 @@ void FitLowerAttachments(CCharacterComponent* character) {
         Log("attached piece race %u id %u index %u flags %x model %s", unsigned(character->m_data.m_preferences.m_raceID),
             unsigned(any->m_attachmentId), unsigned(any->m_attachmentIndex), unsigned(any->m_fFlags),
             any->m_shared ? any->m_shared->m_fileName : "?");
-    // Retail "collection" boot / lower-leg / upper-leg pieces are modelled in place on the skeleton and hang on attachment 55-57 (right)
-    // and 59-61 (left) with a ZERO offset on the bone, as the Night Elf's own sockets do. Races whose attachment is missing or sits
-    // elsewhere (Void Elf: 55 at head height) get the piece seated on the foot (47/48), knee (7/8) or hip (9/10) bone with that same
-    // zero offset. 54 / 58 (arm-style pieces) are dropped when their socket is at head height.
-    for (CM2Model* piece = parent->m_attachList, *after = nullptr; piece; piece = after) {
-        after = piece->m_attachNext;
-        const uint32_t own = piece->m_attachmentId;
-        if (own < 54 || own > 61 || !piece->m_shared) continue;
-        if (!std::strstr(piece->m_shared->m_fileName, "collections")) continue;   // retail collection pieces only (folder or file prefix)
-        const uint16_t ownSocket = own < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[own] : 0xffff;
-        const bool ownValid = ownSocket < data->m_attachments.m_count && data->m_attachments[ownSocket].m_bone < data->m_bones.m_count;
-        const bool retailStyle = ownValid && std::fabs(data->m_attachments[ownSocket].m_position.x) + std::fabs(data->m_attachments[ownSocket].m_position.y) +
-            std::fabs(data->m_attachments[ownSocket].m_position.z) < 0.01f;
-        if (own == 54 || own == 58) {
-            if (!ownValid || data->m_attachments[ownSocket].m_position.z >= 1.f) {
-                Log("collection piece %s race %u: removed (socket %u)", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(own));
-                piece->DetachFromParent();
-            }
-            continue;
-        }
-        // A valid own socket below hip height is where the 32-bit client hangs the piece too (Gnome: 55/59 carry an offset, and
-        // re-seating them on the bare foot bone put the boots behind or beside the feet). Only missing or misplaced sockets move.
-        const float bodyHeight = scale * 1.9f;
-        const bool ownPlausible = ownValid && data->m_attachments[ownSocket].m_position.z < 0.6f * bodyHeight;
-        if (retailStyle || ownPlausible) continue;   // the model's own socket already holds it correctly
-        static const uint32_t bodySocket[7] = {48, 7, 9, 0, 47, 8, 10};   // index = id - 55: right foot / lower leg / upper leg, 58 unused, left ones
-        const uint32_t bodyId = bodySocket[own - 55];
-        const uint16_t socket = bodyId && bodyId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[bodyId] : 0xffff;
-        if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) {
-            Log("collection piece %s race %u: removed (no body socket %u)", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID), unsigned(bodyId));
-            piece->DetachFromParent();
-            continue;
-        }
-        const C3Vector zero(0.f, 0.f, 0.f);
-        // the socket's bone is often a helper child of the real foot / knee / hip bone with the same pivot but its own orientation
-        // (Void Elf: 223 under 22): the skinned parent is the one the body follows, so seat on that
-        uint32_t bone = data->m_attachments[socket].m_bone;
-        const auto& helper = data->m_bones[bone];
-        if (helper.m_parentIndex < data->m_bones.m_count) {
-            const auto& up = data->m_bones[helper.m_parentIndex].m_pivot;
-            if (std::fabs(up.x - helper.m_pivot.x) + std::fabs(up.y - helper.m_pivot.y) + std::fabs(up.z - helper.m_pivot.z) < 0.001f) bone = helper.m_parentIndex;
-        }
-        // Eredar and Lightforged use the Draenei skeleton: shin pieces follow the hock (the foot's parent), thigh pieces the knee's parent, as
-        // on the stock Draenei's own 56 / 57 / 60 / 61 sockets. The knee and hip sockets are other bones on it.
-        const uint32_t raceId = character->m_data.m_preferences.m_raceID;
-        const uint32_t part = (own - 55) % 4;   // 0 foot, 1 shin, 2 thigh
-        if ((raceId == 55 || raceId == 62) && part) {
-            const uint32_t id = part == 1 ? (own < 58 ? 48 : 47) : (own < 58 ? 7 : 8);
-            const uint16_t at = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
-            if (at < data->m_attachments.m_count && data->m_attachments[at].m_bone < data->m_bones.m_count) {
-                uint32_t joint = data->m_attachments[at].m_bone;
-                const uint32_t up = data->m_bones[joint].m_parentIndex;
-                if (up < data->m_bones.m_count && std::fabs(data->m_bones[up].m_pivot.z - data->m_bones[joint].m_pivot.z) < 0.03f) joint = up;   // socket helper
-                if (data->m_bones[joint].m_parentIndex < data->m_bones.m_count) bone = data->m_bones[joint].m_parentIndex;
-            }
-        }
-        const bool fitted = piece->SetAttachmentFrame(bone, zero, 1.f);
-        Log("collection piece %s race %u: id %u on socket %u bone %u %s", piece->m_shared->m_fileName, unsigned(character->m_data.m_preferences.m_raceID),
-            unsigned(own), unsigned(bodyId), unsigned(bone), fitted ? "fitted" : "already fitted");
-    }
     for (CM2Model* piece = parent->m_attachList, *next = nullptr; piece; piece = next) {
         next = piece->m_attachNext;
         const uint32_t id = piece->m_attachmentId;
@@ -1375,11 +1316,12 @@ static uint32_t PrefixHelmetRace(uint32_t race) {
 uint32_t RetailRaceHelmetMask(uint32_t race) {
     const uint32_t retail = RetailRaceId(race);
     uint32_t donor = retail ? Retail::HelmetMaskRace(retail) : race;
-    if (!retail && donor >= 32) donor = PrefixHelmetRace(race);
+    if (!retail && donor >= 32) donor = race == 92 ? 10 : PrefixHelmetRace(race);   // Wretched wear the Blood Elf helmets
     return donor && donor < 32 ? uint32_t{1} << donor : 0;
 }
 
-uint32_t RetailRaceHelmetRace(uint32_t race) { return Retail::HelmetModelRace(race); }
+// Dracthyr Visage: the male is a Blood Elf (their ChrRaces prefix), the female has the Human female body.
+uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
 
 bool RetailRaceHidesArmor(CCharacterComponent* character) {
     return character && Retail::Ethereal::HidesArmor(character->m_data.m_preferences.m_raceID,
@@ -2370,7 +2312,7 @@ void RetailRaceSectionArguments(int32_t race, int32_t sex, int32_t* style, int32
 
 bool RetailRaceMapped(uint32_t) { return false; }
 uint32_t RetailRaceHelmetMask(uint32_t race) { return race && race < 32 ? uint32_t{1} << race : 0; }
-uint32_t RetailRaceHelmetRace(uint32_t race) { return race; }
+uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t) { return race; }
 bool RetailRaceHidesArmor(CCharacterComponent*) { return false; }
 bool RetailRaceActive(CCharacterComponent*) { return false; }
 bool RetailRaceOwns(uint32_t, uint32_t) { return false; }

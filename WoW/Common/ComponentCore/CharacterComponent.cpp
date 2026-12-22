@@ -508,7 +508,7 @@ int32_t CCharacterComponent::ComposeHelmModelFilePath(const ChrRacesRec* raceRec
     }
 
     *ext = '_';
-    if (const auto* donor = g_chrRacesDB.GetRecord(RetailRaceHelmetRace(this->m_data.m_preferences.m_raceID))) raceRec = donor;
+    if (const auto* donor = g_chrRacesDB.GetRecord(RetailRaceHelmetRace(this->m_data.m_preferences.m_raceID, ItemArtSex(this->m_data.m_preferences)))) raceRec = donor;
     strcpy(ext + 1, raceRec->m_clientPrefix);
     strcat(path, s_fileDecorations[ItemArtSex(this->m_data.m_preferences)]);
     strcat(path, ".mdx");

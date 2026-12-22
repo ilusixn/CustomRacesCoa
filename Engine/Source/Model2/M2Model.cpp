@@ -15,6 +15,7 @@
 #include <alloca.h>
 #endif
 #include "Engine/Source/Model2/M2Model.h"
+#include "Engine/Source/Model2/CollectionFit.h"
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -109,35 +110,16 @@ void ClearSkinParents(CM2Model* model) {
     }
 }
 
-// Retail collection boot / leg pieces (attachment 55-57 right, 59-61 left) are modelled in place on the skeleton. A skeleton whose own socket
-// is missing or elsewhere gets the piece seated on the foot (47/48), knee (7/8) or hip (9/10) bone, offset zero, on the skinned parent of
-// the socket's helper bone. RetailRace.cpp does this once per fit; this repeats it at draw time for instances created after that.
+// Wardrobe pieces are modelled in place on one stock body: seat them here, at draw time, so copies and late instances are covered too.
 bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& frame) {
     const uint32_t own = child->m_attachmentId;
-    if (own < 55 || own > 61 || own == 58 || !child->m_shared || !child->m_shared->m_fileName || !parent->m_shared || !parent->m_shared->m_data) return false;
+    if (own < 55 || own > 63 || !child->m_shared || !child->m_shared->m_fileName || !parent->m_shared || !parent->m_shared->m_data) return false;
     if (!std::strstr(child->m_shared->m_fileName, "collections")) return false;
-    const M2Data* data = parent->m_shared->m_data;
-    const uint16_t ownSocket = own < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[own] : 0xffff;
-    if (ownSocket < data->m_attachments.m_count && data->m_attachments[ownSocket].m_bone < data->m_bones.m_count) {
-        const C3Vector& p = data->m_attachments[ownSocket].m_position;
-        if (std::fabs(p.x) + std::fabs(p.y) + std::fabs(p.z) < 0.01f) return false;   // the model's own socket already holds it
-        // an own socket below hip height holds it too, as in the 32-bit client (Gnome 55/59 carry a small offset); same rule as RetailRace.cpp
-        float height = 1.9f;
-        const uint16_t helm = 11 < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[11] : 0xffff;   // 11 = helm
-        if (helm < data->m_attachments.m_count) height = std::clamp(data->m_attachments[helm].m_position.z, .8f * 1.9f, 1.6f * 1.9f);
-        if (p.z < 0.6f * height) return false;
-    }
-    static const uint32_t bodySocket[7] = {48, 7, 9, 0, 47, 8, 10};
-    const uint32_t bodyId = bodySocket[own - 55];
-    const uint16_t socket = bodyId < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[bodyId] : 0xffff;
-    if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) return false;
-    uint32_t bone = data->m_attachments[socket].m_bone;
-    const auto& helper = data->m_bones[bone];
-    if (helper.m_parentIndex < data->m_bones.m_count) {
-        const auto& up = data->m_bones[helper.m_parentIndex].m_pivot;
-        if (std::fabs(up.x - helper.m_pivot.x) + std::fabs(up.y - helper.m_pivot.y) + std::fabs(up.z - helper.m_pivot.z) < 0.001f) bone = helper.m_parentIndex;
-    }
-    frame = AttachmentFrame{parent, child->m_shared, data, bone, C3Vector(0.f, 0.f, 0.f), 1.f};
+    CollectionFit::Frame fit;
+    const auto seat = CollectionFit::Fit(*parent->m_shared->m_data, own, child->m_shared->m_fileName, fit);
+    if (seat == CollectionFit::Seat::Own) return false;
+    if (seat == CollectionFit::Seat::Drop) fit = CollectionFit::Frame{0, 0.f, 0.f, 0.f, .0001f};   // nowhere to hang: draw nothing
+    frame = AttachmentFrame{parent, child->m_shared, parent->m_shared->m_data, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale};
     return true;
 }
 
