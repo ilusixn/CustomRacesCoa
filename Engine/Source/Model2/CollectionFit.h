@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 // Seats wardrobe pieces that are modelled in place on one stock body (Item\ObjectComponents\*\collections_*_<code>_<sex>.m2) on any skeleton.
 namespace CollectionFit {
@@ -155,17 +156,65 @@ inline const SocketSeat* SocketSeatOf(uint32_t link, const char* body) {
     return nullptr;
 }
 
-// A Dreamtalon swings two-handed melee weapons from its jaws: blade flat, edge to the front, out to its right (scratch_bugs/dream).
-inline bool TwoHandedMelee(const char* file) {
+// How a Dreamtalon carries what he holds (scratch_bugs/dream): the number is also the tens of his clip variations.
+enum class Hold : uint32_t { Plain = 0, Dual = 1, Staff = 2, Shield = 3, Item = 4 };
+
+inline const char* BaseName(const char* file) {
     const char* name = file ? std::strrchr(file, '\\') : nullptr;
-    name = name ? name + 1 : file;
-    if (!name || std::strstr(name, "bow") == name || std::strstr(name, "firearm") || std::strstr(name, "crossbow") || std::strstr(name, "fish")) return false;
-    return std::strstr(name, "2h") || std::strstr(name, "greatsword") || std::strstr(name, "scythe") || std::strstr(name, "staff") || std::strstr(name, "stave") || std::strstr(name, "polearm");
+    return name ? name + 1 : file ? file : "";
 }
 
-inline const SocketSeat* MouthSeat(uint32_t link, const char* file, const char* body) {
+inline bool AnyOf(const char* name, std::initializer_list<const char*> words) {
+    for (const char* word : words) if (std::strstr(name, word)) return true;
+    return false;
+}
+
+inline bool TwoHandedMelee(const char* file) {
+    const char* name = BaseName(file);
+    if (std::strncmp(name, "bow", 3) == 0 || AnyOf(name, {"firearm", "crossbow", "fish"})) return false;
+    return AnyOf(name, {"2h", "greatsword", "scythe", "staff", "stave", "polearm"});
+}
+
+// Blades, axes, maces and daggers fit between the teeth; fist weapons, lanterns, books and anything that shoots do not.
+inline bool MouthWeapon(const char* file) {
+    const char* name = BaseName(file);
+    if (!file || !std::strstr(file, "\\weapon\\") || std::strncmp(name, "bow", 3) == 0) return false;
+    return !AnyOf(name, {"firearm", "crossbow", "fish", "hand_1h", "hand_lh", "hand_rh", "knuckle", "claw", "fist", "misc_", "offhand", "wand", "book", "orb_", "lantern", "torch", "thrown"});
+}
+
+inline Hold HoldOf(const char* right, const char* left, bool shield) {
+    if (MouthWeapon(right) && MouthWeapon(left)) return Hold::Dual;
+    if (TwoHandedMelee(right)) return AnyOf(BaseName(right), {"staff", "stave", "polearm"}) ? Hold::Staff : Hold::Plain;
+    if (shield) return Hold::Shield;
+    return left && right && !AnyOf(BaseName(left), {"hand_1h", "hand_lh", "hand_rh", "knuckle", "claw", "fist"}) ? Hold::Item : Hold::Plain;
+}
+
+inline bool Dreamtalon(const char* body) { return body && std::strstr(body, "\\dreamtalon\\"); }
+
+inline const SocketSeat* DreamtalonSeat(uint32_t link, const char* file, Hold hold) {
     static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.825f, -0.020f, 1.612f, 0.5f, -0.5f, -0.5f, 0.5f, 1.12f};
-    return link == 1 && body && std::strstr(body, "\\dreamtalon\\") && TwoHandedMelee(file) ? &kJaws : nullptr;
+    static constexpr SocketSeat kJawRight = {"dreamtalon", 1, 40, 0.825f, -0.150f, 1.612f, 0.5f, -0.5f, -0.5f, 0.5f, 1.0f};
+    static constexpr SocketSeat kJawLeft = {"dreamtalon", 2, 40, 0.825f, 0.150f, 1.612f, -0.5f, -0.5f, 0.5f, 0.5f, 1.0f};
+    static constexpr SocketSeat kRight = {"dreamtalon", 1, 41, 0.345f, -0.400f, 0.600f, 0.0f, 0.0f, 0.7071f, 0.7071f, 1.0f};
+    static constexpr SocketSeat kLeft = {"dreamtalon", 2, 39, 0.345f, 0.410f, 0.600f, 0.0f, 0.0f, -0.7071f, 0.7071f, 1.0f};
+    static constexpr SocketSeat kGun = {"dreamtalon", 1, 41, 0.345f, -0.400f, 0.600f, 0.5f, -0.5f, -0.5f, -0.5f, 1.0f};
+    static constexpr SocketSeat kArrow = {"dreamtalon", 35, 41, 0.345f, -0.400f, 0.600f, 0.5f, -0.5f, -0.5f, -0.5f, 0.8f};
+    static constexpr SocketSeat kShield = {"dreamtalon", 0, 39, 0.600f, 0.420f, 0.660f, 0.5f, 0.5f, 0.5f, -0.5f, 1.0f};
+    switch (link) {
+        case 0: return &kShield;
+        case 1: return hold == Hold::Dual ? &kJawRight : TwoHandedMelee(file) ? &kJaws : AnyOf(BaseName(file), {"firearm", "crossbow"}) ? &kGun : &kRight;
+        case 2: return hold == Hold::Dual ? &kJawLeft : &kLeft;
+        case 35: return &kArrow;
+        default: return nullptr;
+    }
+}
+
+// Two blades: right cut (first clip), left cut (last clip), a pair of special moves, and over again. Everything else takes turns.
+inline uint32_t PickHeld(const uint32_t* places, uint32_t count, bool dual, uint32_t step) {
+    if (!count) return 0xFFFFFFFF;
+    if (!dual || count < 3) return places[step % count];
+    const uint32_t beat = step % 4;
+    return places[beat == 0 ? 0 : beat == 1 ? count - 1 : 1 + (step / 4 * 2 + beat) % (count - 2)];
 }
 
 inline bool Piece(uint32_t link, const char* file) { return link >= 55 && link <= 63 && file && std::strstr(file, "collections"); }

@@ -119,6 +119,13 @@ void ClearSkinParents(CM2Model* model) {
     }
 }
 
+CollectionFit::Hold HoldOf(const CM2Model* body) {
+    const char* held[3] = {};
+    for (const CM2Model* child = body->m_attachList; child; child = child->m_attachNext)
+        if (child->m_attachmentId < 3 && child->m_shared) held[child->m_attachmentId] = child->m_shared->m_fileName;
+    return CollectionFit::HoldOf(held[1], held[2], held[0] != nullptr);
+}
+
 // Wardrobe pieces are modelled in place on one stock body: seat them here, at draw time, so copies and late instances are covered too.
 bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& frame) {
     const uint32_t own = child->m_attachmentId;
@@ -138,8 +145,8 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
         frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
         return true;
     }
-    const auto* jaws = CollectionFit::MouthSeat(own, child->m_shared->m_fileName, parent->m_shared->m_fileName);
-    if (const auto* seat = jaws ? jaws : CollectionFit::SocketSeatOf(own, parent->m_shared->m_fileName)) {
+    const auto* held = CollectionFit::Dreamtalon(parent->m_shared->m_fileName) ? CollectionFit::DreamtalonSeat(own, child->m_shared->m_fileName, HoldOf(parent)) : nullptr;
+    if (const auto* seat = held ? held : CollectionFit::SocketSeatOf(own, parent->m_shared->m_fileName)) {
         if (seat->bone >= body.m_bones.m_count) return false;
         frame = AttachmentFrame{parent, child->m_shared, &body, seat->bone, C3Vector(seat->x, seat->y, seat->z), seat->scale, MakeTurn(seat->qx, seat->qy, seat->qz, seat->qw)};
         return true;
@@ -159,6 +166,8 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
 
 void ApplyAttachmentFrame(CM2Model* child, CM2Model* parent, C44Matrix& matrix) {
     std::lock_guard<std::mutex> lock(s_skinParentMutex);
+    // the second weapon moves the first one to its corner of the mouth, so his hands are seated anew each time
+    if (child->m_attachmentId < 3 && (parent->m_fFlags & 1) && parent->m_shared && CollectionFit::Dreamtalon(parent->m_shared->m_fileName)) s_attachmentFrames.erase(child);
     auto found = s_attachmentFrames.find(child);
     if (found == s_attachmentFrames.end() && (parent->m_fFlags & 1)) {
         AttachmentFrame resolved;
@@ -8666,6 +8675,20 @@ bool CM2Model::HasSkinParent(const CM2Model* parent) const {
         (this->m_fFlags & 1) && (parent->m_fFlags & 1) && this->m_shared && parent->m_shared &&
         this->m_shared->m_data == binding.childData && parent->m_shared->m_data == binding.parentData &&
         this->m_boneMatrices && parent->m_boneMatrices;
+}
+
+uint32_t CM2Model::HoldVariation(uint32_t sequenceId, uint32_t step) const {
+    if (!(this->m_fFlags & 1) || !this->m_shared || !CollectionFit::Dreamtalon(this->m_shared->m_fileName)) return 0xFFFFFFFF;
+    const uint32_t hold = static_cast<uint32_t>(HoldOf(this));
+    if (!hold) return 0xFFFFFFFF;
+    const M2Data* data = this->m_shared->m_data;
+    uint32_t places[10];
+    uint32_t count = 0;
+    uint32_t place = 0;
+    uint16_t index = const_cast<CM2Model*>(this)->FindSequenceIndex(data, sequenceId, 0);
+    for (; index < data->m_sequences.m_count && place < 64; index = data->m_sequences[index].m_variationNext, place++)
+        if (data->m_sequences[index].m_variationIndex / 10u == hold && count < 10) places[count++] = place;
+    return CollectionFit::PickHeld(places, count, hold == static_cast<uint32_t>(CollectionFit::Hold::Dual), step);
 }
 
 bool CM2Model::CopyAttachmentFrameFrom(const CM2Model* source) {

@@ -9920,6 +9920,15 @@ void CGUnit_C::SetKeyBoneSequence(CM2Model* model, uint32_t boneId, uint32_t seq
         blend = 0;
     }
 
+    if (model == this->m_worldModel && sequenceId != 0xFFFFFFFF && (variation == 0xFFFFFFFF || IsWeaponReadyAnim(sequenceId))) {
+        const uint32_t held = model->HoldVariation(sequenceId, this->m_heldSwing);
+
+        if (held != 0xFFFFFFFF) {
+            variation = held;
+            this->m_heldSwing += IsMeleeAttackAnim(sequenceId) && (sequenceId < 20 || sequenceId > 24) ? 1 : 0;   // a parry keeps the rhythm
+        }
+    }
+
     model->SetBoneSequence(boneId, sequenceId, variation, time, speed, blend, primary);
 
     M2BoneSequenceInfo info;
