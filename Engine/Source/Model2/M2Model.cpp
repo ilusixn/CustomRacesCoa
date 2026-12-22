@@ -2820,6 +2820,17 @@ void CM2Model::FindKey(M2ModelBoneSeq* sequence, const M2TrackBase& track, uint3
     }
 }
 
+// CoA: neighbouring keys may hold the same turn with opposite signs; blended straight they cancel out and the clip
+// was dropped as garbage (frozen Stand) on 55 custom bodies.
+static void M2SameSide(const C4Quaternion& a, C4Quaternion& b) {
+    if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0f) {
+        b.x = -b.x;
+        b.y = -b.y;
+        b.z = -b.z;
+        b.w = -b.w;
+    }
+}
+
 // VERIFY: 3e6ce0d8 auto
 // OFFSET: 0x00828680
 template <>
@@ -2855,6 +2866,7 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
         q1.y = k1.m_values[1] * 0.000030518044f - 1.0f;
         q1.z = k1.m_values[2] * 0.000030518044f - 1.0f;
         q1.w = k1.m_values[3] * 0.000030518044f - 1.0f;
+        M2SameSide(q0, q1);
         modelTrack.m_currentValue = C4Quaternion::Nlerp(ratio, q0, q1);
     } else {
         modelTrack.m_currentValue = defaultValue;
@@ -2887,6 +2899,7 @@ void M2AnimateTrack<M2CompQuat, C4Quaternion>(CM2Model* model, M2ModelBone* bone
             q1.y = k1.m_values[1] * 0.000030518044f - 1.0f;
             q1.z = k1.m_values[2] * 0.000030518044f - 1.0f;
             q1.w = k1.m_values[3] * 0.000030518044f - 1.0f;
+            M2SameSide(q0, q1);
             blend = C4Quaternion::Nlerp(ratio, q0, q1);
         } else {
             blend = defaultValue;

@@ -155,16 +155,16 @@ inline const SocketSeat* SocketSeatOf(uint32_t link, const char* body) {
     return nullptr;
 }
 
-// A Dreamtalon swings two-handed melee weapons from its jaws: blade out to its right, grip between the teeth (scratch_bugs/dream).
+// A Dreamtalon swings two-handed melee weapons from its jaws: blade flat, edge to the front, out to its right (scratch_bugs/dream).
 inline bool TwoHandedMelee(const char* file) {
     const char* name = file ? std::strrchr(file, '\\') : nullptr;
     name = name ? name + 1 : file;
     if (!name || std::strstr(name, "bow") == name || std::strstr(name, "firearm") || std::strstr(name, "crossbow") || std::strstr(name, "fish")) return false;
-    return std::strstr(name, "2h") || std::strstr(name, "staff") || std::strstr(name, "stave") || std::strstr(name, "polearm");
+    return std::strstr(name, "2h") || std::strstr(name, "greatsword") || std::strstr(name, "scythe") || std::strstr(name, "staff") || std::strstr(name, "stave") || std::strstr(name, "polearm");
 }
 
 inline const SocketSeat* MouthSeat(uint32_t link, const char* file, const char* body) {
-    static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.825f, -0.020f, 1.612f, 0.0000f, 0.0000f, -0.7071f, 0.7071f, 1.12f};
+    static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.825f, -0.020f, 1.612f, 0.5f, -0.5f, -0.5f, 0.5f, 1.12f};
     return link == 1 && body && std::strstr(body, "\\dreamtalon\\") && TwoHandedMelee(file) ? &kJaws : nullptr;
 }
 
