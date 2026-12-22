@@ -3751,6 +3751,15 @@ void CCharacterComponent::GeosRenderPrep() {
         if (armour) this->m_data.m_model->SetGeometryVisible(1, 99, 0);
     }
 
+    // CoA: a Dreamtalon's armour is raised plates (geosets 2101-2104: chest, legs, wrists, belt on the tail), each worn with its item
+    if (this->m_data.m_preferences.m_raceID == 64) {
+        const bool chest = this->m_itemDisplayID[ITEMSLOT_CHEST] != 0;
+        const bool robed = chest && g_itemDisplayInfoDB.GetRecord(this->m_itemDisplayID[ITEMSLOT_CHEST], &rec) && rec.m_geosetGroup[2];
+        const bool shown[] = {chest || this->m_itemDisplayID[ITEMSLOT_SHIRT] || this->m_itemDisplayID[ITEMSLOT_TABARD],
+            robed || this->m_itemDisplayID[ITEMSLOT_PANTS], chest || this->m_itemDisplayID[ITEMSLOT_BRACERS] || this->m_itemDisplayID[ITEMSLOT_GLOVES], this->m_itemDisplayID[ITEMSLOT_BELT] != 0};
+        for (uint32_t i = 0; i < 4; i++) this->m_data.m_model->SetGeometryVisible(2101 + i, 2101 + i, shown[i]);
+    }
+
     RetailRaceEquipment(this);
     RetailRaceKyrianShoulders(this);
     this->m_data.m_model->OptimizeVisibleGeometry();

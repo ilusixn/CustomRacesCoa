@@ -95,7 +95,7 @@ inline constexpr Belt kBelts[] = {
     {"creature\\trolllich\\lichplayerfemale.m2", 69, 7, 0.13f, 1.33f, 1.00f},
     {"creature\\mogu\\moguplayermale.m2", 138, 2, 0.39f, 1.23f, 1.00f},
     {"creature\\lostone\\lostoneplayer.m2", 115, 1, 0.09f, 1.05f, 1.00f},
-    {"character\\dreamtalon\\male\\dreamtalonmale.m2", 92, 3, -0.15f, 0.965f, 1.45f},
+    {"character\\dreamtalon\\male\\dreamtalonmale.m2", 92, 15, -1.67f, 1.37f, 0.75f},
     {"character\\tortollanall\\male\\tortollanplayer.m2", 156, 3, 0.56f, 0.85f, 1.00f},
 };
 

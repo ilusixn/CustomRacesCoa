@@ -131,7 +131,7 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
         if (bone < 0) {
             const auto* belt = CollectionFit::BeltOf(own, child->m_shared->m_fileName, parent->m_shared->m_fileName, body.m_bones.m_count);
             if (belt) frame = AttachmentFrame{parent, child->m_shared, &body, belt->bone, C3Vector(belt->x, 0.f, belt->z), belt->scale};
-            if (belt && std::strstr(belt->body, "dreamtalon")) frame.turn = MakeTurn(0.f, .5090f, 0.f, .8607f);   // his waist leans back from belly to spine
+            if (belt && std::strstr(belt->body, "dreamtalon")) frame.turn = MakeTurn(0.f, -.7071f, 0.f, .7071f);   // worn round the tail, buckle on top
             return belt != nullptr;
         }
         if (height < 2.5f) return false;
