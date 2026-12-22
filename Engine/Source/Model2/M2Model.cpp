@@ -119,13 +119,19 @@ bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& 
     if (own == 53 && std::strstr(child->m_shared->m_fileName, "\\waist\\")) {   // belts are one size for every classic race: only giants need more
         const int bone = CollectionFit::Bone(body, 53), helm = CollectionFit::Bone(body, 11);
         const float height = helm < 0 ? 0.f : body.m_attachments[body.m_attachmentIndicesById[11]].m_position.z;
-        if (bone < 0 || height < 2.5f) return false;
+        if (bone < 0) {
+            const auto* belt = CollectionFit::BeltOf(own, child->m_shared->m_fileName, parent->m_shared->m_fileName, body.m_bones.m_count);
+            if (belt) frame = AttachmentFrame{parent, child->m_shared, &body, belt->bone, C3Vector(belt->x, 0.f, belt->z), belt->scale};
+            return belt != nullptr;
+        }
+        if (height < 2.5f) return false;
         frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
         return true;
     }
     if (!CollectionFit::Piece(own, child->m_shared->m_fileName)) return false;
     if (CollectionFit::StockBody(parent->m_shared->m_fileName) && CollectionFit::Bone(body, own) >= 0) return false;
-    const auto seat = CollectionFit::Fit(body, own, child->m_shared->m_fileName, fit);
+    const auto seat = CollectionFit::Adjust(parent->m_shared->m_fileName, own, child->m_shared->m_fileName,
+        CollectionFit::Fit(body, own, child->m_shared->m_fileName, fit), fit);
     if (seat == CollectionFit::Seat::Own) return false;
     if (seat == CollectionFit::Seat::Drop) fit = CollectionFit::Frame{0, 0.f, 0.f, 0.f, .0001f};   // nowhere to hang: draw nothing
     frame = AttachmentFrame{parent, child->m_shared, &body, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale};
@@ -6674,7 +6680,8 @@ void CM2Model::AttachToParent(CM2Model* parent, uint32_t id, const C3Vector* pos
 
         if (index == 0xFFFF && !attachToRoot) {
             // wardrobe pieces on a skeleton without that socket: keep them, ResolveCollectionFrame seats them
-            if (this->m_shared && CollectionFit::Piece(id, this->m_shared->m_fileName)) {
+            if (this->m_shared && (CollectionFit::Piece(id, this->m_shared->m_fileName) ||
+                CollectionFit::BeltOf(id, this->m_shared->m_fileName, parent->m_shared->m_fileName, data->m_bones.m_count))) {
                 attachToRoot = 1;
             } else {
                 return;
@@ -8137,7 +8144,8 @@ int32_t CM2Model::InitializeLoaded() {
         M2Data* current = this->m_shared->m_data;
         uint16_t index = id < current->m_attachmentIndicesById.m_count ? current->m_attachmentIndicesById[id] : 0xFFFF;
 
-        if (index == 0xFFFF && child->m_shared && CollectionFit::Piece(id, child->m_shared->m_fileName)) child->m_fFlags |= 0x40000;   // as in AttachToParent
+        if (index == 0xFFFF && child->m_shared && (CollectionFit::Piece(id, child->m_shared->m_fileName) ||
+            CollectionFit::BeltOf(id, child->m_shared->m_fileName, this->m_shared->m_fileName, current->m_bones.m_count))) child->m_fFlags |= 0x40000;   // as in AttachToParent
         if (index != 0xFFFF || (child->m_fFlags & 0x40000)) {
             child->m_attachmentIndex = index;
             link = &(*link)->m_attachNext;

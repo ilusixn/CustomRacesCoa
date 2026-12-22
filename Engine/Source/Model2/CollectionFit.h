@@ -36,6 +36,70 @@ enum class Seat { Own, Frame, Drop };   // the model's own socket holds it / use
 struct Frame { uint32_t bone = 0; float x = 0.f, y = 0.f, z = 0.f, scale = 1.f; };
 constexpr int kNone = -1;
 
+// Belts (link 53) on bodies without a buckle socket: each one placed and looked at in 3D (scratch_bugs/beltview.py, beltfixes.py).
+struct Belt { const char* body; uint32_t bones, bone; float x, z, scale; };
+inline constexpr Belt kBelts[] = {
+    {"character\\tuskarr\\male\\tuskarrmale.m2", 112, 3, 0.64f, 1.00f, 1.00f},
+    {"character\\taunka\\male\\taunkamale.m2", 137, 3, 0.28f, 1.11f, 1.00f},
+    {"character\\vrykul\\male\\vrykulmale.m2", 134, 3, 0.31f, 2.72f, 1.90f},
+    {"character\\felorc\\male\\felorcmaleplayer.m2", 119, 3, 0.25f, 1.30f, 1.00f},
+    {"character\\felorc\\female\\felorcfemale.m2", 129, 3, 0.25f, 1.30f, 1.00f},
+    {"character\\foresttroll\\male\\foresttrollmale.m2", 118, 2, 0.17f, 1.82f, 1.29f},
+    {"character\\icetroll\\male\\icetrollmale.m2", 116, 2, 0.19f, 1.82f, 1.29f},
+    {"character\\skeleton\\male\\skeletonmaleplayer.m2", 128, 3, 0.09f, 1.14f, 1.00f},
+    {"character\\worgena\\male\\worgenmale.m2", 262, 5, 0.29f, 1.44f, 1.09f},
+    {"character\\worgena\\female\\worgenfemale.m2", 142, 2, 0.15f, 1.38f, 1.00f},
+    {"character\\furbolg\\furbolgrace.m2", 79, 6, 0.40f, 1.10f, 1.00f},
+    {"character\\ogre\\male\\ogrepc.m2", 109, 3, 0.54f, 1.25f, 1.13f},
+    {"character\\ogre\\female\\ogremagepc.m2", 115, 3, 0.54f, 1.25f, 1.13f},
+    {"character\\harpy\\female\\harpyfemale.m2", 122, 31, -0.05f, 0.97f, 0.75f},
+    {"character\\goblina\\male\\goblinmale.m2", 147, 3, 0.12f, 0.58f, 0.72f},
+    {"character\\goblina\\female\\goblinfemale.m2", 156, 3, 0.12f, 0.58f, 0.72f},
+    {"custom\\centaur\\unknown\\4036647.m2", 208, 35, 1.16f, 1.80f, 1.26f},
+    {"custom\\centaur\\unknown\\4081379.m2", 208, 35, 1.16f, 1.80f, 1.26f},
+    {"character\\arakkoa\\male\\arakkoamale.m2", 135, 4, 0.32f, 1.30f, 1.09f},
+    {"character\\arakkoa\\female\\arakkoafemale.m2", 147, 3, -0.05f, 0.97f, 0.72f},
+    {"custom\\sethrak\\native\\male\\sethrakmale.m2", 162, 3, 0.27f, 1.14f, 1.01f},
+    {"custom\\sethrak\\native\\female\\sethrakfemale.m2", 159, 3, 0.20f, 1.14f, 1.08f},
+    {"custom\\gnoll\\native\\gnoll.m2", 199, 2, 0.26f, 0.89f, 1.00f},
+    {"creature\\twoheadedogre\\twoheadedogremale.m2", 156, 3, 0.81f, 1.51f, 1.18f},
+    {"character\\ogre\\female\\twoheadedogre.m2", 123, 3, 0.54f, 1.25f, 1.13f},
+    {"creature\\nerubianevolvedboss\\surekiplayermale.m2", 228, 3, 0.24f, 1.28f, 0.85f},
+    {"creature\\nerubianevolved\\surekiplayerfemale.m2", 258, 3, 0.17f, 1.36f, 0.85f},
+    {"creature\\facelessone\\facelessplayer.m2", 123, 3, 0.50f, 2.24f, 1.71f},
+    {"creature\\quirajbattleguard\\qirajimale.m2", 67, 3, 0.11f, 1.28f, 0.85f},
+    {"creature\\quirajbattleguard\\qirajifemale.m2", 67, 3, 0.11f, 1.21f, 0.85f},
+    {"creature\\dreadlord\\dreadlordplayerfemale.m2", 85, 3, 0.20f, 1.15f, 1.00f},
+    {"creature\\banshee\\bansheeplayer.m2", 159, 20, 0.18f, 1.64f, 1.16f},
+    {"creature\\titanfemale\\titanplayerfemale.m2", 104, 3, 0.15f, 1.63f, 1.00f},
+    {"creature\\fungarian\\fungarianplayer.m2", 134, 3, 0.09f, 0.32f, 0.50f},
+    {"custom\\saberon\\native\\saberon.m2", 119, 3, 0.44f, 1.42f, 1.04f},
+    {"custom\\tarasek\\creature\\tarasek\\tarasek.m2", 142, 3, 0.28f, 1.44f, 1.11f},
+    {"custom\\grummle\\native\\grummle.m2", 148, 3, 0.20f, 0.42f, 0.75f},
+    {"custom\\mantid\\mt00\\mantid.m2", 128, 7, 0.36f, 1.45f, 1.00f},
+    {"custom\\kyrian\\native\\kyrianmale.m2", 253, 3, 0.30f, 2.26f, 1.62f},
+    {"custom\\kyrian\\native\\kyrianfemale.m2", 253, 3, 0.31f, 2.26f, 1.62f},
+    {"character\\quillhorde\\male\\quillboarplayer.m2", 167, 3, 0.34f, 0.76f, 1.00f},
+    {"custom\\ethereal\\e\\etherial.m2", 138, 4, 0.17f, 1.57f, 1.01f},
+    {"custom\\hozen\\unknown\\536927.m2", 141, 2, 0.14f, 0.84f, 0.90f},
+    {"character\\satyrhorde\\female\\satyrnightmareplayer.m2", 126, 1, 0.20f, 1.21f, 1.00f},
+    {"character\\satyrhorde\\male\\satyrplayer.m2", 117, 1, 0.12f, 1.16f, 1.00f},
+    {"creature\\moargengineer\\moargplayermale.m2", 92, 2, 0.46f, 1.04f, 1.00f},
+    {"creature\\moargminion2\\moargplayerfemale.m2", 80, 2, 0.20f, 0.60f, 0.75f},
+    {"creature\\nerubianpriest2\\nerubianplayerfemale.m2", 120, 3, 0.21f, 1.12f, 1.00f},
+    {"creature\\lich2\\lichplayermale.m2", 124, 6, 0.12f, 1.18f, 0.90f},
+    {"creature\\trolllich\\lichplayerfemale.m2", 69, 7, 0.13f, 1.33f, 1.00f},
+    {"creature\\mogu\\moguplayermale.m2", 138, 2, 0.39f, 1.23f, 1.00f},
+    {"creature\\lostone\\lostoneplayer.m2", 115, 1, 0.09f, 1.05f, 1.00f},
+    {"character\\tortollanall\\male\\tortollanplayer.m2", 156, 3, 0.56f, 0.85f, 1.00f},
+};
+
+inline const Belt* BeltOf(uint32_t link, const char* file, const char* body, uint32_t bones) {
+    if (link != 53 || !file || !body || !std::strstr(file, "\\waist\\")) return nullptr;
+    for (const Belt& b : kBelts) if (b.bones == bones && std::strcmp(b.body, body) == 0) return &b;
+    return nullptr;
+}
+
 inline bool Piece(uint32_t link, const char* file) { return link >= 55 && link <= 63 && file && std::strstr(file, "collections"); }
 
 // The ten classic bodies hold every piece on their own sockets; without the HD patch their link numbers even mean other limbs.
@@ -148,5 +212,66 @@ template <class Data> Seat Fit(const Data& d, uint32_t link, const char* file, F
         return own != kNone ? Seat::Own : Seat::Frame;
     }
     return off > .5f ? Seat::Drop : Seat::Frame;   // a limb in another place altogether (Mantid feet, Centaur legs)
+}
+
+// Corrections set by eye in 3D (scratch_bugs/nudge.py): shift of the joint, outward for y, and a size factor; 0 leaves the piece out.
+struct Nudge { const char* body; uint32_t link; float x, y, z, scale; };
+inline constexpr Nudge kNudges[] = {
+    {"536927", 63, 0.160f, 0.000f, 0.020f, 1.000f},
+    {"bansheeplayer", 58, 0.000f, -0.180f, 0.000f, 1.000f},
+    {"bansheeplayer", 62, 0.000f, -0.180f, 0.000f, 1.000f},
+    {"bansheeplayer", 63, 0.030f, 0.000f, -0.330f, 0.750f},
+    {"facelessplayer", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"facelessplayer", 59, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"foresttrollmale", 63, 0.020f, 0.000f, -0.140f, 1.000f},
+    {"goblina\\female", 55, -0.030f, 0.000f, 0.035f, 1.000f},
+    {"goblina\\female", 59, -0.030f, 0.000f, 0.035f, 1.000f},
+    {"goblina\\male", 55, -0.030f, 0.000f, 0.035f, 1.000f},
+    {"goblina\\male", 59, -0.030f, 0.000f, 0.035f, 1.000f},
+    {"icetrollmale", 63, 0.020f, 0.000f, -0.140f, 1.000f},
+    {"kyrianfemale", 58, 0.000f, -0.150f, 0.000f, 1.000f},
+    {"kyrianfemale", 62, 0.000f, -0.150f, 0.000f, 1.000f},
+    {"kyrianfemale", 63, 0.040f, 0.000f, -0.180f, 1.000f},
+    {"kyrianmale", 58, 0.000f, -0.270f, 0.000f, 1.000f},
+    {"kyrianmale", 62, 0.000f, -0.270f, 0.000f, 1.000f},
+    {"kyrianmale", 63, 0.040f, 0.000f, -0.180f, 1.000f},
+    {"lichplayerfemale", 58, 0.000f, -0.090f, 0.000f, 1.000f},
+    {"lichplayerfemale", 62, 0.000f, -0.090f, 0.000f, 1.000f},
+    {"lichplayerfemale", 63, 0.040f, 0.000f, -0.250f, 0.750f},
+    {"lichplayermale", 58, 0.000f, -0.110f, 0.000f, 1.000f},
+    {"lichplayermale", 62, 0.000f, -0.110f, 0.000f, 1.000f},
+    {"lichplayermale", 63, 0.040f, 0.000f, -0.360f, 0.750f},
+    {"moguplayermale", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"murlocplayer", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"skeletonmaleplayer", 58, 0.000f, -0.120f, 0.000f, 1.000f},
+    {"skeletonmaleplayer", 62, 0.000f, -0.120f, 0.000f, 1.000f},
+    {"skeletonmaleplayer", 63, 0.120f, 0.000f, 0.000f, 1.000f},
+    {"snagtooth", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"sporelingplayer", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"surekiplayermale", 55, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"surekiplayermale", 59, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"tarasek", 58, 0.000f, -0.150f, 0.000f, 1.000f},
+    {"tarasek", 62, 0.000f, -0.150f, 0.000f, 1.000f},
+    {"tarasek", 63, 0.160f, 0.000f, 0.000f, 1.000f},
+    {"twoheadedogremale", 57, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"twoheadedogremale", 61, 0.000f, 0.000f, 0.000f, 0.000f},
+    {"whimplayer", 63, 0.000f, 0.000f, 0.000f, 0.000f},
+};
+
+inline Seat Adjust(const char* body, uint32_t link, const char* file, Seat seat, Frame& f) {
+    const Donor* donor = DonorOf(file);
+    if (!donor || !body || seat == Seat::Drop) return seat;
+    for (const Nudge& n : kNudges) {
+        if (n.link != link || !std::strstr(body, n.body)) continue;
+        if (n.scale == 0.f) return Seat::Drop;
+        const Joint& from = donor->joints[link - 55];
+        const float shrink = f.scale * (1.f - n.scale);
+        f.x += n.x + shrink * from.x;
+        f.y += (link < 59 ? -n.y : n.y) + shrink * from.y;
+        f.z += n.z + shrink * from.z;
+        f.scale *= n.scale;
+        return Seat::Frame;
+    }
+    return seat;
 }
 }
