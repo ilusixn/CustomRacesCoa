@@ -1321,7 +1321,8 @@ uint32_t RetailRaceHelmetMask(uint32_t race) {
 }
 
 // Dracthyr Visage: the male is a Blood Elf (their ChrRaces prefix), the female has the Human female body.
-uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
+// Female Vrykul: the Human helmets of her race's prefix are smaller than her head, the Gnome ones fit.
+uint32_t RetailRaceHelmetRace(uint32_t race, uint32_t sex) { return race == 18 && sex == 1 ? 7 : (race == 54 || race == 58) && sex == 1 ? 1 : Retail::HelmetModelRace(race); }
 
 bool RetailRaceHidesArmor(CCharacterComponent* character) {
     return character && Retail::Ethereal::HidesArmor(character->m_data.m_preferences.m_raceID,
