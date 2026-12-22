@@ -36,6 +36,20 @@ enum class Seat { Own, Frame, Drop };   // the model's own socket holds it / use
 struct Frame { uint32_t bone = 0; float x = 0.f, y = 0.f, z = 0.f, scale = 1.f; };
 constexpr int kNone = -1;
 
+inline bool Piece(uint32_t link, const char* file) { return link >= 55 && link <= 63 && file && std::strstr(file, "collections"); }
+
+// The ten classic bodies hold every piece on their own sockets; without the HD patch their link numbers even mean other limbs.
+inline bool StockBody(const char* file) {
+    static const char* const names[] = {"human", "orc", "dwarf", "nightelf", "scourge", "tauren", "gnome", "troll", "bloodelf", "draenei"};
+    if (!file || std::strncmp(file, "character\\", 10) != 0) return false;
+    for (const char* name : names) {
+        const size_t n = std::strlen(name);
+        const char* base = std::strrchr(file, '\\') + 1;
+        if (std::strncmp(file + 10, name, n) == 0 && file[10 + n] == '\\' && std::strncmp(base, name, n) == 0) return true;
+    }
+    return false;
+}
+
 inline const Donor* DonorOf(const char* file) {
     const char* dot = file ? std::strrchr(file, '.') : nullptr;
     if (!dot || dot - file < 6 || dot[-2] != '_' || dot[-5] != '_') return nullptr;

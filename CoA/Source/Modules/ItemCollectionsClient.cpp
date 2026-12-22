@@ -122,7 +122,7 @@ namespace {
         const bool body = stem.find("\\Collections\\") != std::string::npos || name.find("collections_") == 0;   // helmets keep the race's prefix first
         const char* const closest = race > 11 || race == 9 ? BodyPrefix(race, sex) : nullptr;
         const bool arm = name.find("lowerarm") != std::string::npos || name.find("armlower") != std::string::npos;
-        const char* const order[] = { OwnPrefix(race), body && arm ? ArmPrefix(race, sex) : nullptr, body ? closest : nullptr, RacePrefix(race), closest, "Hu" };
+        const char* const order[] = { OwnPrefix(race), body && arm ? ArmPrefix(race, sex) : nullptr, body ? closest : nullptr, RacePrefix(race), closest, closest ? "Hu" : nullptr };
 
         for (const char* prefix : order) {
             if (prefix && *prefix && SFile::FileExists((stem + "_" + prefix + (sex == 0 ? "_M.m2" : "_F.m2")).c_str())) {

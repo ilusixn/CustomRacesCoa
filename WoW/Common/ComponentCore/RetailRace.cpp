@@ -1166,9 +1166,9 @@ void FitFacelessShoulders(CCharacterComponent* character) {
 }
 }
 
-// Knee (7, 8), hip (9, 10) and belt buckle (53) pieces: on tall or custom skeletons they came out far above the body (Nightborne, Void
-// Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket. Wardrobe pieces
-// (links 55-63) are seated by CollectionFit.h.
+// Knee (7, 8) and hip (9, 10) pieces: on tall or custom skeletons they came out far above the body (Nightborne, Void
+// Elf). Seat each on its own socket bone at the socket position, scaled with the body height like the helm socket. Belts (53)
+// and wardrobe pieces (55-63) are seated by ResolveCollectionFrame.
 void FitLowerAttachments(CCharacterComponent* character) {
     CM2Model* parent = character->m_data.m_model;
     if (!parent || !(parent->m_fFlags & 1) || !parent->m_shared || !parent->m_shared->m_data) return;
@@ -1185,7 +1185,7 @@ void FitLowerAttachments(CCharacterComponent* character) {
     for (CM2Model* piece = parent->m_attachList, *next = nullptr; piece; piece = next) {
         next = piece->m_attachNext;
         const uint32_t id = piece->m_attachmentId;
-        if (id != 7 && id != 8 && id != 9 && id != 10 && id != 53) continue;
+        if (id != 7 && id != 8 && id != 9 && id != 10) continue;
         const uint16_t socket = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xffff;
         // A model without that socket (the Void Elf has no hip sockets) leaves the piece at the origin, floating by the head: drop it.
         if (socket >= data->m_attachments.m_count || data->m_attachments[socket].m_bone >= data->m_bones.m_count) {

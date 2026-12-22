@@ -277,7 +277,7 @@ void CoA::ItemCollections::Attach(void* component, uint32_t itemSlot, const void
             texture = TexturePath(itemSlot, t.Str(row, 0x10));
         }
 
-        const bool hd = CoA::RealmData::HdPatchLoaded();
+        const bool hd = CoA::RealmData::HdPatchLoaded() || race == 9 || (race > 11 && race != 14 && race != 51);   // custom bodies only know the HD link numbers (14, 51: stock bodies)
         s_pendingScale = CoA::Dbc::Table::F32(row, hd ? 0x1C : 0x18);
         s_capture = true;
 

@@ -113,13 +113,22 @@ void ClearSkinParents(CM2Model* model) {
 // Wardrobe pieces are modelled in place on one stock body: seat them here, at draw time, so copies and late instances are covered too.
 bool ResolveCollectionFrame(CM2Model* child, CM2Model* parent, AttachmentFrame& frame) {
     const uint32_t own = child->m_attachmentId;
-    if (own < 55 || own > 63 || !child->m_shared || !child->m_shared->m_fileName || !parent->m_shared || !parent->m_shared->m_data) return false;
-    if (!std::strstr(child->m_shared->m_fileName, "collections")) return false;
+    if (!child->m_shared || !parent->m_shared || !parent->m_shared->m_data) return false;
+    const M2Data& body = *parent->m_shared->m_data;
     CollectionFit::Frame fit;
-    const auto seat = CollectionFit::Fit(*parent->m_shared->m_data, own, child->m_shared->m_fileName, fit);
+    if (own == 53 && std::strstr(child->m_shared->m_fileName, "\\waist\\")) {   // belts are one size for every classic race: only giants need more
+        const int bone = CollectionFit::Bone(body, 53), helm = CollectionFit::Bone(body, 11);
+        const float height = helm < 0 ? 0.f : body.m_attachments[body.m_attachmentIndicesById[11]].m_position.z;
+        if (bone < 0 || height < 2.5f) return false;
+        frame = AttachmentFrame{parent, child->m_shared, &body, uint32_t(bone), body.m_attachments[body.m_attachmentIndicesById[53]].m_position, height / 2.45f};
+        return true;
+    }
+    if (!CollectionFit::Piece(own, child->m_shared->m_fileName)) return false;
+    if (CollectionFit::StockBody(parent->m_shared->m_fileName) && CollectionFit::Bone(body, own) >= 0) return false;
+    const auto seat = CollectionFit::Fit(body, own, child->m_shared->m_fileName, fit);
     if (seat == CollectionFit::Seat::Own) return false;
     if (seat == CollectionFit::Seat::Drop) fit = CollectionFit::Frame{0, 0.f, 0.f, 0.f, .0001f};   // nowhere to hang: draw nothing
-    frame = AttachmentFrame{parent, child->m_shared, parent->m_shared->m_data, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale};
+    frame = AttachmentFrame{parent, child->m_shared, &body, fit.bone, C3Vector(fit.x, fit.y, fit.z), fit.scale};
     return true;
 }
 
@@ -6664,8 +6673,8 @@ void CM2Model::AttachToParent(CM2Model* parent, uint32_t id, const C3Vector* pos
         index = id < data->m_attachmentIndicesById.m_count ? data->m_attachmentIndicesById[id] : 0xFFFF;
 
         if (index == 0xFFFF && !attachToRoot) {
-            // retail collection boot / leg pieces (ids 55-61) on a skeleton without that socket: keep them, RetailRace seats them on a body bone
-            if (id >= 55 && id <= 61 && this->m_shared && this->m_shared->m_fileName && std::strstr(this->m_shared->m_fileName, "collections")) {
+            // wardrobe pieces on a skeleton without that socket: keep them, ResolveCollectionFrame seats them
+            if (this->m_shared && CollectionFit::Piece(id, this->m_shared->m_fileName)) {
                 attachToRoot = 1;
             } else {
                 return;
@@ -8128,6 +8137,7 @@ int32_t CM2Model::InitializeLoaded() {
         M2Data* current = this->m_shared->m_data;
         uint16_t index = id < current->m_attachmentIndicesById.m_count ? current->m_attachmentIndicesById[id] : 0xFFFF;
 
+        if (index == 0xFFFF && child->m_shared && CollectionFit::Piece(id, child->m_shared->m_fileName)) child->m_fFlags |= 0x40000;   // as in AttachToParent
         if (index != 0xFFFF || (child->m_fFlags & 0x40000)) {
             child->m_attachmentIndex = index;
             link = &(*link)->m_attachNext;
