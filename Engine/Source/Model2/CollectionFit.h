@@ -192,9 +192,9 @@ inline Hold HoldOf(const char* right, const char* left, bool shield) {
 inline bool Dreamtalon(const char* body) { return body && std::strstr(body, "\\dreamtalon\\"); }
 
 inline const SocketSeat* DreamtalonSeat(uint32_t link, const char* file, Hold hold) {
-    static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.825f, -0.020f, 1.612f, 0.5f, -0.5f, -0.5f, 0.5f, 1.12f};
-    static constexpr SocketSeat kJawRight = {"dreamtalon", 1, 40, 0.825f, -0.150f, 1.612f, 0.5f, -0.5f, -0.5f, 0.5f, 1.0f};
-    static constexpr SocketSeat kJawLeft = {"dreamtalon", 2, 40, 0.825f, 0.150f, 1.612f, -0.5f, -0.5f, 0.5f, 0.5f, 1.0f};
+    static constexpr SocketSeat kJaws = {"dreamtalon", 1, 40, 0.775f, -0.020f, 1.652f, 0.5f, -0.5f, -0.5f, 0.5f, 1.12f};
+    static constexpr SocketSeat kJawRight = {"dreamtalon", 1, 40, 0.775f, -0.150f, 1.652f, 0.5f, -0.5f, -0.5f, 0.5f, 1.0f};
+    static constexpr SocketSeat kJawLeft = {"dreamtalon", 2, 40, 0.775f, 0.150f, 1.652f, -0.5f, -0.5f, 0.5f, 0.5f, 1.0f};
     static constexpr SocketSeat kRight = {"dreamtalon", 1, 41, 0.345f, -0.400f, 0.600f, 0.0f, 0.0f, 0.7071f, 0.7071f, 1.0f};
     static constexpr SocketSeat kLeft = {"dreamtalon", 2, 39, 0.345f, 0.410f, 0.600f, 0.0f, 0.0f, -0.7071f, 0.7071f, 1.0f};
     static constexpr SocketSeat kGun = {"dreamtalon", 1, 41, 0.345f, -0.400f, 0.600f, 0.5f, -0.5f, -0.5f, -0.5f, 1.0f};
